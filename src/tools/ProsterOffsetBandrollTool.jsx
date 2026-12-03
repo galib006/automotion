@@ -687,7 +687,8 @@ export default function ProsterOffsetBandrollTool() {
       }
       if (headerRowIdx === -1) continue;
 
-      let colStyle = -1,
+      let colSL = -1,
+        colStyle = -1,
         colPO = -1,
         colBlock = -1,
         colDest = -1,
@@ -697,18 +698,62 @@ export default function ProsterOffsetBandrollTool() {
         colPacking = -1;
       let colOrderQty = -1,
         colQty = -1,
+        colAssortmentQty = -1,
+        colCartonQty = -1,
         colCtnStickerQty = -1,
-        colBookingQty = -1;
+        colBookingQty = -1,
+        colRemark = -1;
       const sizeCols = [];
       const headerRow = grid[headerRowIdx];
       const subHeaderRow = grid[headerRowIdx + 1] || [];
 
+      // Detect whether the sheet uses a "Country" column for CB codes (e.g. CB1) and "Country block" for destination countries
+      let idxCountryOnly = -1,
+        idxCountryBlock = -1,
+        idxDestination = -1;
       for (let c = 0; c < headerRow.length; c++) {
+        const h1 = String(headerRow[c] || '').toLowerCase().replace(/\s+/g, ' ').trim();
+        if (h1 === 'country') idxCountryOnly = c;
+        else if (h1.includes('country') && h1.includes('block') && !h1.includes('symbol'))
+          idxCountryBlock = c;
+        else if (h1.includes('destination') || h1 === 'dest' || h1.includes('country name'))
+          idxDestination = c;
+      }
+
+      if (idxDestination >= 0) {
+        colDest = idxDestination;
+        colBlock = idxCountryBlock >= 0 ? idxCountryBlock : idxCountryOnly;
+      } else if (idxCountryOnly >= 0 && idxCountryBlock >= 0) {
+        // Inspect sample data rows to see which column holds CB codes (e.g. CB1, CB10) vs destination names
+        let countryOnlyHasCB = false;
+        for (let r = headerRowIdx + 1; r < Math.min(grid.length, headerRowIdx + 8); r++) {
+          const v = String((grid[r] || [])[idxCountryOnly] || '').trim();
+          if (/^cb\s*\d+/i.test(v)) {
+            countryOnlyHasCB = true;
+            break;
+          }
+        }
+        if (countryOnlyHasCB) {
+          colBlock = idxCountryOnly;
+          colDest = idxCountryBlock;
+        } else {
+          colBlock = idxCountryBlock;
+          colDest = idxCountryOnly;
+        }
+      } else {
+        colBlock = idxCountryBlock;
+        colDest = idxCountryOnly;
+      }
+
+      for (let c = 0; c < headerRow.length; c++) {
+        if (c === colBlock || c === colDest) continue;
         const h1 = String(headerRow[c] || '').toLowerCase().replace(/\s+/g, ' ').trim();
         const h2 = String(subHeaderRow[c] || '').toLowerCase().replace(/\s+/g, ' ').trim();
         const combined = `${h1} ${h2}`.trim();
 
-        if (colStyle === -1 && (h1.includes('style') || h1.includes('article') || h1.includes('ian')))
+        if (colSL === -1 && (h1 === 'sl' || h1 === 'sl.' || h1 === 'sr' || h1 === 's/l' || h1 === 'no'))
+          colSL = c;
+        else if (colStyle === -1 && (h1.includes('style') || h1.includes('article') || h1.includes('ian')))
           colStyle = c;
         else if (
           colPO === -1 &&
@@ -719,39 +764,42 @@ export default function ProsterOffsetBandrollTool() {
             combined.includes('po no'))
         )
           colPO = c;
-        else if (
-          colBlock === -1 &&
-          ((h1.includes('country') && h1.includes('block')) || h1 === 'block' || h1 === 'cb') &&
-          !h1.includes('symbol')
-        )
-          colBlock = c;
-        else if (
-          colDest === -1 &&
-          (h1.includes('destination') || h1 === 'dest' || h1 === 'country' || h1.includes('country name'))
-        )
-          colDest = c;
         else if (colPacking === -1 && (h1.includes('packing') || h1.includes('assortment detail')))
           colPacking = c;
-        else if (colMMT === -1 && (h1 === 'mmt' || h1.includes('measurement') || h1.includes('dimension')))
+        else if (
+          colMMT === -1 &&
+          (h1 === 'mmt' ||
+            h1.includes('sticker mmt') ||
+            h1.includes('measurement') ||
+            h1.includes('dimension'))
+        )
           colMMT = c;
         else if (colColor === -1 && (h1 === 'color' || h1.includes('colour') || h1.includes('color name')))
           colColor = c;
         else if (colSize === -1 && (h1 === 'size' || h1 === 'sizes')) colSize = c;
-        else if (colOrderQty === -1 && h1.includes('order qty')) colOrderQty = c;
-        else if (colBookingQty === -1 && (h1.includes('booking qty') || combined.includes('booking qty')))
+        else if (colOrderQty === -1 && (h1.includes('order qty') || h1 === 'po qty')) colOrderQty = c;
+        else if (colAssortmentQty === -1 && h1.includes('assortment')) colAssortmentQty = c;
+        else if (colCartonQty === -1 && h1.includes('carton')) colCartonQty = c;
+        else if (
+          colBookingQty === -1 &&
+          (h1.includes('booking qty') ||
+            h1.includes('booking sticker qty') ||
+            combined.includes('booking qty') ||
+            combined.includes('booking sticker qty'))
+        )
           colBookingQty = c;
         else if (colCtnStickerQty === -1 && (h1.includes('sticker qty') || combined.includes('sticker qty')))
           colCtnStickerQty = c;
         else if (
           colQty === -1 &&
-          (h1 === 'qty' || h1 === 'quantity' || h1 === 'total' || h1 === 'total qty') &&
-          !h1.includes('carton') &&
-          !h1.includes('assortment')
+          (h1 === 'qty' || h1 === 'quantity' || h1 === 'total' || h1 === 'total qty')
         )
           colQty = c;
+        else if (colRemark === -1 && h1.includes('remark')) colRemark = c;
       }
 
       const reservedCols = [
+        colSL,
         colStyle,
         colPO,
         colBlock,
@@ -762,17 +810,35 @@ export default function ProsterOffsetBandrollTool() {
         colPacking,
         colOrderQty,
         colQty,
+        colAssortmentQty,
+        colCartonQty,
         colCtnStickerQty,
         colBookingQty,
-      ];
+        colRemark,
+      ].filter((idx) => idx >= 0);
 
       const sizeRegex =
         /^(xxs|xs|s|m|l|xl|xxl|xxxl|2xl|3xl|4xl|\d{2,3}(\/\d{2,3})?|(xs|s|m|l|xl)\/(xs|s|m|l|xl))$/i;
+
+      // Guard against mistaking the first data row for a size sub-header row
+      const subRowHasEntityData =
+        (colSL >= 0 && subHeaderRow[colSL] !== null && String(subHeaderRow[colSL]).trim() !== '') ||
+        (colStyle >= 0 && subHeaderRow[colStyle] !== null && String(subHeaderRow[colStyle]).trim() !== '') ||
+        (colColor >= 0 && subHeaderRow[colColor] !== null && String(subHeaderRow[colColor]).trim() !== '') ||
+        (colBlock >= 0 && subHeaderRow[colBlock] !== null && String(subHeaderRow[colBlock]).trim() !== '') ||
+        (colDest >= 0 && subHeaderRow[colDest] !== null && String(subHeaderRow[colDest]).trim() !== '');
+
+      const subRowSizeMatches =
+        colSize === -1 && !subRowHasEntityData
+          ? subHeaderRow.filter(
+              (v, idx) => !reservedCols.includes(idx) && sizeRegex.test(String(v || '').trim())
+            ).length
+          : 0;
+
       const hasSubSizes =
         colSize === -1 &&
-        subHeaderRow.some(
-          (v, idx) => !reservedCols.includes(idx) && sizeRegex.test(String(v || '').trim())
-        );
+        !subRowHasEntityData &&
+        (subRowSizeMatches >= 2 || (subRowSizeMatches >= 1 && colBookingQty === -1 && colQty === -1));
       const dataStartRow = hasSubSizes ? headerRowIdx + 2 : headerRowIdx + 1;
       const sizeHeaderSource = hasSubSizes ? subHeaderRow : headerRow;
 
@@ -871,7 +937,7 @@ export default function ProsterOffsetBandrollTool() {
               (sheetName && /^cb\d+/i.test(sheetName.trim()) ? sheetName.trim() : 'DEFAULT');
 
         if (colSize >= 0) {
-          // Vertical Size-column layout (e.g. Solid CTN Sticker Booking-style-541855.xlsx)
+          // Vertical Size-column layout
           const rawSize = row[colSize] !== null ? String(row[colSize]).trim() : '';
           if (!rawSize) continue;
           const normalizedSize = rawSize.toUpperCase();
