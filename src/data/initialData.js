@@ -177,6 +177,24 @@ export const INITIAL_AUTOMATIONS = [
     path: '/tools/attendance-automation',
     pinned: false,
   },
+  {
+  id: 'auto-20',
+  menuId: 'cut-n-sew',
+  title: 'Trim Booking Studio (Label & Offset ERP)',
+  category: 'Trims & Label ERP',
+  notes: 'Auto-detects Excel, CSV, JSON, and PDF buyer bookings into Label (PFL) and Offset (OFF) 2-sheet ERP exports with live wastage, sample sequencing, and price master sync.',
+  path: '/tools/cut-n-sew-trim-booking-studio',
+  pinned: false,
+},
+{
+  id: 'auto-21',
+  menuId: 'proster',
+  title: 'Proster Offset (Bandroll)',
+  category: 'Offset',
+  notes: 'Buyer booking auto-detector with country-block summary cards, resizable 23-column ERP grid, and 2-sheet G-Offset Excel export.',
+  path: '/tools/proster-offset-bandroll',
+  pinned: false,
+},
 ];
 
 export const COLOR_MAP = {
