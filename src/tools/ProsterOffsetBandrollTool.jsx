@@ -9,7 +9,6 @@ import {
   Download,
   Upload,
   Sparkles,
-  Eye,
   Printer,
   X,
   Search,
@@ -41,7 +40,7 @@ const INITIAL_SHEET1_COLUMNS = [
   { key: 'KeyEntry4', label: 'KeyEntry4', colLetter: 'N', width: 110, redMarker: true },
   { key: 'KeyEntry5', label: 'KeyEntry5', colLetter: 'O', width: 110, redMarker: true },
   { key: 'KeyEntry6', label: 'KeyEntry6', colLetter: 'P', width: 95, redMarker: true },
-  { key: 'KeyEntry7', label: 'KeyEntry7', colLetter: 'Q', width: 135, redMarker: false },
+  { key: 'KeyEntry7', label: 'KeyEntry7', colLetter: 'Q', width: 185, redMarker: false },
   { key: 'KeyEntry8', label: 'KeyEntry8', colLetter: 'R', width: 110, redMarker: true },
   { key: 'KeyEntry9', label: 'KeyEntry9', colLetter: 'S', width: 145, redMarker: false },
   { key: 'BreakDownQTY', label: 'BreakDownQTY', colLetter: 'T', width: 125, redMarker: true, type: 'number' },
@@ -89,6 +88,8 @@ const COUNTRY_COLOR_THEMES = [
   { name: 'Slate', bg: 'bg-slate-100', border: 'border-slate-300', headerBg: 'bg-slate-700', badge: 'bg-slate-200 text-slate-800', accentText: 'text-slate-900', dot: 'bg-slate-700' },
 ];
 
+const HIDDEN_A_TO_I_LETTERS = ['A', 'B', 'C', 'D', 'E', 'F', 'G', 'H', 'I'];
+
 function uid() {
   return 'row_' + Math.random().toString(36).slice(2, 10) + Date.now().toString(36);
 }
@@ -124,11 +125,46 @@ function createBlankERPRow(overrides = {}) {
   };
 }
 
+function formatCombinedCountryBlock(cbRaw, destRaw) {
+  const cb = String(cbRaw || '').trim();
+  const dest = String(destRaw || '')
+    .replace(/\s*,\s*/g, ', ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  if (!cb && !dest) return '';
+  if (!cb) return dest;
+  if (!dest || dest.toUpperCase() === 'ALL') return cb;
+  if (cb.includes(`(${dest})`)) return cb;
+  return `${cb} (${dest})`;
+}
+
+function splitBlockAndDestination(cbRaw, destRaw) {
+  let cb = String(cbRaw || '').trim();
+  let dest = String(destRaw || '')
+    .replace(/\s*,\s*/g, ', ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  const match = cb.match(/^(.*?)\s*\(([^)]+)\)\s*$/);
+  if (match) {
+    cb = match[1].trim();
+    if (!dest) dest = match[2].trim();
+  }
+  return { cb, dest };
+}
+
 function getCountryBlockKey(row) {
   const cb = String(row.KeyEntry7 || '').trim();
   const dest = String(row.KeyEntry8 || '').trim();
   if (!cb && !dest) return 'UNASSIGNED';
-  return `${cb}${cb && dest ? ' • ' : ''}${dest}`;
+  return formatCombinedCountryBlock(cb, dest) || cb || dest;
+}
+
+function extractDestinationDisplay(row) {
+  const dest = String(row.KeyEntry8 || '').trim();
+  if (dest) return dest;
+  const cb = String(row.KeyEntry7 || '').trim();
+  const match = cb.match(/\(([^)]+)\)/);
+  return match ? match[1].trim() : '';
 }
 
 function colorSwatchCSS(name) {
@@ -145,6 +181,65 @@ function colorSwatchCSS(name) {
   return '#94a3b8';
 }
 
+function parseNumericCell(rawCell) {
+  if (rawCell === null || rawCell === undefined || rawCell === '') return NaN;
+  if (typeof rawCell === 'number') return rawCell;
+  const cleaned = String(rawCell).replace(/,/g, '').replace(/\bpcs?\b/gi, '').trim();
+  return cleaned === '' ? NaN : Number(cleaned);
+}
+
+function looksLikeCountryBlockCode(val) {
+  return /^CB\s*\d+/i.test(String(val || '').trim());
+}
+
+function buildDynamicSampleBookingModel() {
+  return {
+    fileName: 'Sticker Booking Demo.pdf',
+    company: 'Prostar Apparels Ltd',
+    address1: 'Potka, Kapasia Road, Gosingga',
+    address2: 'Sreepur, Gazipur, Bangladesh',
+    phone: '+880 9609000505',
+    cell: '+88-01710-146547',
+    email: 'zhu.junao@jnjdhaka.com',
+    attn: 'Mr. Maud',
+    from: 'Zhu Jun Ao',
+    subject: 'Solid Carton sticker Booking for LIDL BUYER (Style -541855)',
+    poNo: 'PO8261110',
+    bookingDate: '24-Sep',
+    deliveryPlace: 'Prostar Apparels Ltd',
+    deliveryDate: '26-Sep',
+    headers: [
+      'SL',
+      'Style NO',
+      'PO NO',
+      'Country Block',
+      'Destination',
+      'Packing Details',
+      'MMT',
+      'Color',
+      'Size',
+      'QTY',
+      'Assortment Qty',
+      'Carton qty',
+      'CTN Sticker Qty',
+      'Booking Qty pcs',
+      'Remark',
+    ],
+    rows: [
+      ['1', '541855', 'PO8261110', 'CB8', 'OSAT/ OSBE/ OSCZ/OSDE/OSES/OSFR/ OSNL/ OSPL/OSPT/OSSK/', 'Solid Packing', 'L-17XH-11CM', 'Black', 'S', 170, 10, 17, 68, 88, 'PAL'],
+      ['', '', '', '', '', '', '', 'Black', 'M', 500, 10, 50, 200, 220, ''],
+      ['', '', '', '', '', '', '', 'Black', 'L', 710, 10, 71, 284, 304, ''],
+      ['', '', '', '', '', '', '', 'Black', 'XL', 620, 10, 62, 248, 268, ''],
+      ['', '', '', '', '', '', '', 'Black', 'XXL', 460, 10, 46, 184, 204, ''],
+      ['', '', '', '', '', '', '', 'Brown', 'S', 130, 10, 13, 52, 72, ''],
+      ['', '', '', '', '', '', '', 'Brown', 'M', 330, 10, 33, 132, 152, ''],
+      ['', '', '', '', '', '', '', 'Brown', 'L', 500, 10, 50, 200, 220, ''],
+      ['', '', '', '', '', '', '', 'Brown', 'XL', 460, 10, 46, 184, 204, ''],
+      ['', '', '', '', '', '', '', 'Brown', 'XXL', 290, 10, 29, 116, 136, ''],
+    ],
+  };
+}
+
 export default function ProsterOffsetBandrollTool() {
   // Core Data & UI State
   const [rows, setRows] = useState([]);
@@ -152,7 +247,9 @@ export default function ProsterOffsetBandrollTool() {
   const [columns, setColumns] = useState(INITIAL_SHEET1_COLUMNS);
   const [activeTab, setActiveTab] = useState('sheet1');
   const [activeCountryFilter, setActiveCountryFilter] = useState(null);
+  const [hideColsAtoI, setHideColsAtoI] = useState(true);
   const [hideEmptyCols, setHideEmptyCols] = useState(false);
+  const [separateDestination, setSeparateDestination] = useState(false);
   const [summaryDensity, setSummaryDensity] = useState('auto');
   const [smartGroupMode, setSmartGroupMode] = useState('flat');
   const [gridSearchInput, setGridSearchInput] = useState('');
@@ -162,7 +259,7 @@ export default function ProsterOffsetBandrollTool() {
   const [exportFileName, setExportFileName] = useState('G- Offset');
   const [activeSourceName, setActiveSourceName] = useState('No file inserted yet');
   const [uploadStatusText, setUploadStatusText] = useState(
-    'Waiting for buyer booking file (.xlsx, .xls, .csv) or click Demo to view sample booking PDF...'
+    'Waiting for buyer booking file (.xlsx, .xls, .csv) or click Demo PDF...'
   );
   const [isSourceLoaded, setIsSourceLoaded] = useState(false);
   const [isDragging, setIsDragging] = useState(false);
@@ -187,6 +284,7 @@ export default function ProsterOffsetBandrollTool() {
 
   // Refs for raw workbook, file input & theme persistence
   const lastRawWorkbookRef = useRef(null);
+  const lastFileNameRef = useRef('');
   const fileInputRef = useRef(null);
   const countryColorMapRef = useRef({});
 
@@ -226,9 +324,12 @@ export default function ProsterOffsetBandrollTool() {
     }, 3600);
   };
 
-  const pushUndoSnapshot = (currentRows = rows) => {
+  const pushUndoSnapshot = (currentRows = rows, currentSepDest = separateDestination) => {
     setUndoStack((prev) => {
-      const next = [...prev, JSON.stringify(currentRows)];
+      const next = [
+        ...prev,
+        JSON.stringify({ rows: currentRows, separateDestination: currentSepDest }),
+      ];
       return next.length > 25 ? next.slice(next.length - 25) : next;
     });
   };
@@ -237,8 +338,37 @@ export default function ProsterOffsetBandrollTool() {
     if (undoStack.length === 0) return;
     const prevSnapshot = JSON.parse(undoStack[undoStack.length - 1]);
     setUndoStack((prev) => prev.slice(0, -1));
-    setRows(prevSnapshot || []);
+    setRows(prevSnapshot.rows || []);
+    if (typeof prevSnapshot.separateDestination === 'boolean') {
+      setSeparateDestination(prevSnapshot.separateDestination);
+    }
     showToast('Undone', 'Reverted last modification.', 'info');
+  };
+
+  // =========================================================================
+  // DESTINATION SPLIT / COMBINE MODE
+  // =========================================================================
+  const handleSetSeparateDestinationMode = (nextMode) => {
+    if (separateDestination === nextMode) return;
+    if (rows.length > 0) {
+      pushUndoSnapshot(rows, separateDestination);
+      setRows((prev) =>
+        prev.map((r) => {
+          const { cb, dest } = splitBlockAndDestination(r.KeyEntry7, r.KeyEntry8);
+          return nextMode
+            ? { ...r, KeyEntry7: cb, KeyEntry8: dest }
+            : { ...r, KeyEntry7: formatCombinedCountryBlock(cb, dest), KeyEntry8: '' };
+        })
+      );
+    }
+    setSeparateDestination(nextMode);
+    showToast(
+      nextMode ? 'Destination Separated' : 'Destination Combined',
+      nextMode
+        ? 'Country Block is in KeyEntry7 and Destination is now separated into KeyEntry8.'
+        : 'Country Block and Destination are now combined in KeyEntry7.',
+      'info'
+    );
   };
 
   // =========================================================================
@@ -254,8 +384,7 @@ export default function ProsterOffsetBandrollTool() {
       if (!groups[key]) {
         groups[key] = {
           key,
-          countryBlock: row.KeyEntry7 || '',
-          destination: row.KeyEntry8 || '',
+          destination: extractDestinationDisplay(row),
           rows: [],
           qty: 0,
           value: 0,
@@ -289,61 +418,448 @@ export default function ProsterOffsetBandrollTool() {
   }, [rows]);
 
   // =========================================================================
-  // DEMO PDF LOADER & WORKSPACE RESET
+  // PARSER & DYNAMIC DEMO PDF LOADER
   // =========================================================================
+  const parseBuyerWorkbookToGOffset = (
+    workbook,
+    fileName,
+    sepDestOverride = separateDestination
+  ) => {
+    const allOutputRows = [];
+    const sizeRegex =
+      /^(xxs|xs|s|m|l|xl|xxl|xxxl|2xl|3xl|4xl|\d{2,3}(\/\d{2,3})?|(xs|s|m|l|xl)\/(xs|s|m|l|xl))$/i;
+
+    for (const sheetName of workbook.SheetNames) {
+      const ws = workbook.Sheets[sheetName];
+      if (!ws || !ws['!ref']) continue;
+      const range = XLSX.utils.decode_range(ws['!ref']);
+
+      const grid = [];
+      for (let r = 0; r <= range.e.r; r++) {
+        const rowArr = [];
+        for (let c = 0; c <= range.e.c; c++) {
+          const cellRef = XLSX.utils.encode_cell({ r, c });
+          const cell = ws[cellRef];
+          rowArr.push(cell && cell.v !== undefined ? cell.v : null);
+        }
+        grid.push(rowArr);
+      }
+
+      if (ws['!merges']) {
+        ws['!merges'].forEach((m) => {
+          const topVal = grid[m.s.r] ? grid[m.s.r][m.s.c] : null;
+          if (topVal !== null) {
+            for (let r = m.s.r; r <= m.e.r; r++) {
+              for (let c = m.s.c; c <= m.e.c; c++) {
+                if (grid[r]) grid[r][c] = topVal;
+              }
+            }
+          }
+        });
+      }
+
+      let detectedItem = globalItemName.trim();
+      let headerPO = '';
+      let detectedSampleNo = globalSampleNo.trim();
+
+      for (let r = 0; r < Math.min(grid.length, 25); r++) {
+        for (let c = 0; c < grid[r].length; c++) {
+          const val = String(grid[r][c] || '').trim();
+          if (!val) continue;
+          if (!detectedItem) {
+            const subMatch = val.match(/Sub\s*:\s*(.+?)(?:\s+for\b|\s+Booking\b|\s*\(|$)/i);
+            if (subMatch && subMatch[1]) {
+              detectedItem = subMatch[1].trim();
+            }
+          }
+          if (!headerPO && /^PO\d+/i.test(val)) {
+            headerPO = val;
+          }
+          if (!detectedSampleNo && /^OFF\d+/i.test(val)) {
+            detectedSampleNo = val;
+          }
+        }
+      }
+      if (!detectedItem) {
+        const cleanFileBase = String(fileName || '')
+          .replace(/\.[^/.]+$/, '')
+          .replace(/[-_]+/g, ' ')
+          .trim();
+        detectedItem = cleanFileBase || '';
+      }
+
+      let headerRowIdx = -1;
+      for (let r = 0; r < Math.min(grid.length, 40); r++) {
+        const rowStr = grid[r].map((v) => String(v || '').toLowerCase()).join('|');
+        const hasEntity =
+          rowStr.includes('style') ||
+          rowStr.includes('color') ||
+          rowStr.includes('colour') ||
+          rowStr.includes('article') ||
+          rowStr.includes('ian');
+        const hasMetric =
+          rowStr.includes('qty') ||
+          rowStr.includes('quantity') ||
+          rowStr.includes('size') ||
+          rowStr.includes('country') ||
+          rowStr.includes('block') ||
+          rowStr.includes('po');
+        if (hasEntity && hasMetric) {
+          headerRowIdx = r;
+          break;
+        }
+      }
+      if (headerRowIdx === -1) continue;
+
+      let colSL = -1,
+        colStyle = -1,
+        colPO = -1,
+        colBlock = -1,
+        colDest = -1;
+      let colPacking = -1,
+        colMMT = -1,
+        colColor = -1,
+        colSize = -1;
+      let colQty = -1,
+        colOrderQty = -1,
+        colAssortmentQty = -1,
+        colCartonQty = -1;
+      let colCtnStickerQty = -1,
+        colBookingQty = -1,
+        colRemark = -1;
+      const sizeCols = [];
+      const headerRow = grid[headerRowIdx];
+      const subHeaderRow = grid[headerRowIdx + 1] || [];
+
+      for (let c = 0; c < headerRow.length; c++) {
+        const h1 = String(headerRow[c] || '').toLowerCase().replace(/\s+/g, ' ').trim();
+        const h2 = String(subHeaderRow[c] || '').toLowerCase().replace(/\s+/g, ' ').trim();
+        const combined = `${h1} ${h2}`.trim();
+
+        if (colSL === -1 && (h1 === 'sl' || h1 === 'sl.' || h1 === 'no' || h1 === 'sr'))
+          colSL = c;
+        else if (colStyle === -1 && (h1.includes('style') || h1.includes('article') || h1.includes('ian')))
+          colStyle = c;
+        else if (
+          colPO === -1 &&
+          (h1 === 'po no' ||
+            h1 === 'po' ||
+            h1.includes('po no') ||
+            h1.includes('order no') ||
+            combined.includes('po no'))
+        )
+          colPO = c;
+        else if (
+          colBlock === -1 &&
+          ((h1.includes('country') && h1.includes('block')) || h1 === 'block' || h1 === 'cb') &&
+          !h1.includes('symbol')
+        )
+          colBlock = c;
+        else if (
+          colDest === -1 &&
+          (h1.includes('destination') || h1 === 'dest' || h1 === 'country' || h1.includes('country name'))
+        )
+          colDest = c;
+        else if (colPacking === -1 && h1.includes('packing')) colPacking = c;
+        else if (colMMT === -1 && (h1 === 'mmt' || h1.includes('mmt') || h1.includes('measurement')))
+          colMMT = c;
+        else if (colColor === -1 && (h1 === 'color' || h1.includes('colour') || h1.includes('color name')))
+          colColor = c;
+        else if (colSize === -1 && (h1 === 'size' || h1 === 'sizes' || h1.includes('size name')))
+          colSize = c;
+        else if (
+          colBookingQty === -1 &&
+          (h1.includes('booking qty') ||
+            h1.includes('booking sticker qty') ||
+            h1 === 'total' ||
+            h1 === 'total qty')
+        )
+          colBookingQty = c;
+        else if (colCtnStickerQty === -1 && (h1.includes('ctn sticker') || h1 === 'sticker qty'))
+          colCtnStickerQty = c;
+        else if (colCartonQty === -1 && h1.includes('carton qty')) colCartonQty = c;
+        else if (colAssortmentQty === -1 && h1.includes('assortment')) colAssortmentQty = c;
+        else if (colOrderQty === -1 && (h1.includes('order qty') || h1 === 'po qty'))
+          colOrderQty = c;
+        else if (colQty === -1 && (h1 === 'qty' || h1 === 'quantity')) colQty = c;
+        else if (colRemark === -1 && h1.includes('remark')) colRemark = c;
+      }
+
+      // Detect swapped Country (CB1/CB10/CB3) and Country block columns
+      if (colBlock >= 0 && colDest >= 0) {
+        let destHasCB = false;
+        let blockHasCB = false;
+        for (let r = headerRowIdx + 1; r < Math.min(grid.length, headerRowIdx + 12); r++) {
+          const rRow = grid[r];
+          if (!rRow) continue;
+          if (looksLikeCountryBlockCode(rRow[colDest])) destHasCB = true;
+          if (looksLikeCountryBlockCode(rRow[colBlock])) blockHasCB = true;
+        }
+        if (destHasCB && !blockHasCB) {
+          const tmp = colBlock;
+          colBlock = colDest;
+          colDest = tmp;
+        }
+      }
+
+      const reservedCols = [
+        colSL,
+        colStyle,
+        colPO,
+        colBlock,
+        colDest,
+        colPacking,
+        colMMT,
+        colColor,
+        colSize,
+        colQty,
+        colOrderQty,
+        colAssortmentQty,
+        colCartonQty,
+        colCtnStickerQty,
+        colBookingQty,
+        colRemark,
+      ].filter((idx) => idx >= 0);
+
+      const subRowHasEntityData =
+        (colSL >= 0 && subHeaderRow[colSL] !== null && String(subHeaderRow[colSL]).trim() !== '') ||
+        (colStyle >= 0 && subHeaderRow[colStyle] !== null && String(subHeaderRow[colStyle]).trim() !== '') ||
+        (colColor >= 0 && subHeaderRow[colColor] !== null && String(subHeaderRow[colColor]).trim() !== '') ||
+        (colBlock >= 0 && subHeaderRow[colBlock] !== null && String(subHeaderRow[colBlock]).trim() !== '') ||
+        (colDest >= 0 && subHeaderRow[colDest] !== null && String(subHeaderRow[colDest]).trim() !== '');
+
+      const hasSubSizes =
+        colSize === -1 &&
+        !subRowHasEntityData &&
+        subHeaderRow.some(
+          (v, idx) => !reservedCols.includes(idx) && sizeRegex.test(String(v || '').trim())
+        );
+      const dataStartRow = hasSubSizes ? headerRowIdx + 2 : headerRowIdx + 1;
+      const sizeHeaderSource = hasSubSizes ? subHeaderRow : headerRow;
+
+      if (colSize === -1) {
+        for (let c = 0; c < sizeHeaderSource.length; c++) {
+          if (reservedCols.includes(c)) continue;
+          const label = String(sizeHeaderSource[c] || '').trim();
+          if (sizeRegex.test(label)) {
+            sizeCols.push({ colIdx: c, sizeLabel: label });
+          }
+        }
+      }
+
+      const defaultSample = detectedSampleNo;
+      const rawPrice = globalUnitPrice.trim();
+      const defaultPrice = rawPrice !== '' ? parseFloat(rawPrice) || 0 : '';
+      const defaultBase = globalBase.trim() || 'PC';
+      const defaultPriceUnit = globalPriceUnit.trim() || '/PC';
+
+      const fileStyleMatch = String(fileName || '').match(/(\d{5,7})/);
+      let lastStyle = fileStyleMatch ? fileStyleMatch[1] : '';
+      let lastPO = headerPO;
+      let lastBlock = '';
+      let lastDest = '';
+      let lastColor = '';
+      let lastMMT = '';
+      let lastPacking = '';
+
+      for (let r = dataStartRow; r < grid.length; r++) {
+        const row = grid[r];
+        const rowJoined = row.map((v) => String(v || '').toLowerCase().trim()).join(' ');
+        if (!rowJoined) continue;
+        const firstCellLower = String(row[0] || '').toLowerCase().trim();
+        if (/^(grand\s*)?total\b|booking order|delivery\s*date|remarks\s*:/.test(firstCellLower)) {
+          break;
+        }
+        if (
+          rowJoined.includes('sub total') ||
+          rowJoined.includes('subtotal') ||
+          rowJoined.includes('grand total')
+        ) {
+          continue;
+        }
+
+        if (colStyle >= 0 && row[colStyle] !== null && String(row[colStyle]).trim() !== '') {
+          lastStyle = String(row[colStyle]).trim();
+        }
+        if (colPO >= 0 && row[colPO] !== null && String(row[colPO]).trim() !== '') {
+          lastPO = String(row[colPO]).trim();
+        }
+        if (colBlock >= 0 && row[colBlock] !== null && String(row[colBlock]).trim() !== '') {
+          lastBlock = String(row[colBlock]).trim();
+        }
+        if (colDest >= 0 && row[colDest] !== null && String(row[colDest]).trim() !== '') {
+          lastDest = String(row[colDest]).trim();
+        }
+        if (colMMT >= 0 && row[colMMT] !== null && String(row[colMMT]).trim() !== '') {
+          lastMMT = String(row[colMMT]).trim();
+        }
+        if (colPacking >= 0 && row[colPacking] !== null && String(row[colPacking]).trim() !== '') {
+          lastPacking = String(row[colPacking]).trim();
+        }
+
+        const rawColor = colColor >= 0 && row[colColor] !== null ? String(row[colColor]).trim() : '';
+        if (rawColor !== '') {
+          lastColor = rawColor;
+        }
+        const activeColor = colSize >= 0 ? rawColor || lastColor : rawColor;
+
+        if (!lastStyle && !activeColor && !lastBlock) continue;
+        if (colColor >= 0 && !activeColor) continue;
+
+        const cleanBlock = lastBlock
+          .replace(/^(CB)\s+(\d+)$/i, '$1$2')
+          .toUpperCase()
+          .replace(/^CB(\d+)$/, 'CB$1');
+        const normalizedBlock =
+          cleanBlock === 'CB2/CB2'
+            ? 'CB2/CB2 2'
+            : cleanBlock ||
+              (sheetName && /^cb\d+/i.test(sheetName.trim()) ? sheetName.trim() : 'DEFAULT');
+        const cleanDest = String(lastDest || '')
+          .replace(/\s*,\s*/g, ', ')
+          .replace(/\s+/g, ' ')
+          .trim();
+        const rowKeyEntry7 = sepDestOverride
+          ? normalizedBlock
+          : formatCombinedCountryBlock(normalizedBlock, cleanDest);
+        const rowKeyEntry8 = sepDestOverride
+          ? cleanDest && cleanDest.toUpperCase() !== 'ALL'
+            ? cleanDest
+            : ''
+          : '';
+
+        if (colSize >= 0) {
+          const rawSize = row[colSize] !== null ? String(row[colSize]).trim() : '';
+          if (!rawSize) continue;
+          const normalizedSize = rawSize.toUpperCase();
+
+          let qty = NaN;
+          if (colBookingQty >= 0) qty = parseNumericCell(row[colBookingQty]);
+          if ((isNaN(qty) || qty <= 0) && colCtnStickerQty >= 0)
+            qty = parseNumericCell(row[colCtnStickerQty]);
+          if ((isNaN(qty) || qty <= 0) && colQty >= 0) qty = parseNumericCell(row[colQty]);
+
+          if (!isNaN(qty) && qty > 0) {
+            allOutputRows.push(
+              createBlankERPRow({
+                SampleNo: defaultSample,
+                KeyEntry1: lastStyle,
+                KeyEntry2: activeColor,
+                KeyEntry3: lastPO,
+                KeyEntry4: lastMMT || lastPacking,
+                KeyEntry6: normalizedSize,
+                KeyEntry7: rowKeyEntry7,
+                KeyEntry8: rowKeyEntry8,
+                KeyEntry9: detectedItem,
+                BreakDownQTY: qty,
+                Base: defaultBase,
+                PriceVal: defaultPrice,
+                PriceUnit: defaultPriceUnit,
+              })
+            );
+          }
+        } else if (sizeCols.length > 0) {
+          sizeCols.forEach((sc) => {
+            const qty = parseNumericCell(row[sc.colIdx]);
+            if (!isNaN(qty) && qty > 0) {
+              allOutputRows.push(
+                createBlankERPRow({
+                  SampleNo: defaultSample,
+                  KeyEntry1: lastStyle,
+                  KeyEntry2: activeColor,
+                  KeyEntry3: lastPO,
+                  KeyEntry4: lastMMT || lastPacking,
+                  KeyEntry6: sc.sizeLabel,
+                  KeyEntry7: rowKeyEntry7,
+                  KeyEntry8: rowKeyEntry8,
+                  KeyEntry9: detectedItem,
+                  BreakDownQTY: qty,
+                  Base: defaultBase,
+                  PriceVal: defaultPrice,
+                  PriceUnit: defaultPriceUnit,
+                })
+              );
+            }
+          });
+        } else {
+          let qty = NaN;
+          if (colBookingQty >= 0) qty = parseNumericCell(row[colBookingQty]);
+          if ((isNaN(qty) || qty <= 0) && colCtnStickerQty >= 0)
+            qty = parseNumericCell(row[colCtnStickerQty]);
+          if ((isNaN(qty) || qty <= 0) && colQty >= 0) qty = parseNumericCell(row[colQty]);
+
+          if (!isNaN(qty) && qty > 0) {
+            allOutputRows.push(
+              createBlankERPRow({
+                SampleNo: defaultSample,
+                KeyEntry1: lastStyle,
+                KeyEntry2: activeColor,
+                KeyEntry3: lastPO,
+                KeyEntry4: lastMMT || lastPacking,
+                KeyEntry6: '',
+                KeyEntry7: rowKeyEntry7,
+                KeyEntry8: rowKeyEntry8,
+                KeyEntry9: detectedItem,
+                BreakDownQTY: qty,
+                Base: defaultBase,
+                PriceVal: defaultPrice,
+                PriceUnit: defaultPriceUnit,
+              })
+            );
+          }
+        }
+      }
+    }
+    return allOutputRows;
+  };
+
   const loadDemoPdfIntoERP = () => {
-    pushUndoSnapshot();
-    countryColorMapRef.current = {};
-    setActiveCountryFilter(null);
+    let wb = lastRawWorkbookRef.current;
+    let fName = lastFileNameRef.current;
 
-    const dest = 'OSAT/OSBE/OSCZ/OSDE/OSES/OSFR/OSNL/OSPL/OSPT/OSSK/';
-    const demoEntries = [
-      { color: 'Black', size: 'S', qty: 88 },
-      { color: 'Black', size: 'M', qty: 220 },
-      { color: 'Black', size: 'L', qty: 304 },
-      { color: 'Black', size: 'XL', qty: 268 },
-      { color: 'Black', size: 'XXL', qty: 204 },
-      { color: 'Brown', size: 'S', qty: 72 },
-      { color: 'Brown', size: 'M', qty: 152 },
-      { color: 'Brown', size: 'L', qty: 220 },
-      { color: 'Brown', size: 'XL', qty: 204 },
-      { color: 'Brown', size: 'XXL', qty: 136 },
-    ];
+    if (!wb) {
+      const model = buildDynamicSampleBookingModel();
+      const aoa = [
+        [model.company],
+        [model.address1],
+        [`Sub: ${model.subject}`],
+        [],
+        model.headers,
+        ...model.rows,
+        ['TOTAL='],
+      ];
+      const ws = XLSX.utils.aoa_to_sheet(aoa);
+      wb = XLSX.utils.book_new();
+      XLSX.utils.book_append_sheet(wb, ws, 'Carton Booking');
+      lastRawWorkbookRef.current = wb;
+      lastFileNameRef.current = model.fileName;
+      fName = model.fileName;
+    }
 
-    const newRows = demoEntries.map((item) =>
-      createBlankERPRow({
-        SampleNo: 'OFF003066',
-        KeyEntry1: '541855',
-        KeyEntry2: item.color,
-        KeyEntry3: 'PO8261110',
-        KeyEntry6: item.size,
-        KeyEntry7: 'CB8',
-        KeyEntry8: dest,
-        KeyEntry9: 'Solid Carton Sticker',
-        BreakDownQTY: item.qty,
-        Base: 'PC',
-        PriceVal: 0.13,
-        PriceUnit: '/PC',
-      })
-    );
+    const parsedRows = parseBuyerWorkbookToGOffset(wb, fName);
+    if (parsedRows.length > 0) {
+      pushUndoSnapshot();
+      countryColorMapRef.current = {};
+      setActiveCountryFilter(null);
+      setRows(parsedRows);
 
-    setRows(newRows);
-    setActiveSourceName('Sticker Booking Demo.pdf');
-    setUploadStatusText('Loaded demo booking PDF: Sticker Booking Demo.pdf (1,868 pcs)');
-    setIsSourceLoaded(true);
+      const firstRow = parsedRows[0];
+      setGlobalSampleNo(firstRow.SampleNo || '');
+      setGlobalUnitPrice(firstRow.PriceVal !== '' ? String(firstRow.PriceVal) : '');
+      setGlobalItemName(firstRow.KeyEntry9 || '');
+      setGlobalBase(firstRow.Base || '');
+      setGlobalPriceUnit(firstRow.PriceUnit || '');
+      setActiveSourceName(fName);
+      setUploadStatusText(`Loaded document: ${fName}`);
+      setIsSourceLoaded(true);
 
-    setGlobalSampleNo('OFF003066');
-    setGlobalUnitPrice('0.13');
-    setGlobalItemName('Solid Carton Sticker');
-    setGlobalBase('PC');
-    setGlobalPriceUnit('/PC');
-
-    setIsDemoModalOpen(false);
-    showToast(
-      'Demo PDF Loaded into ERP!',
-      'Populated 10 size breakdown rows (1,868 pcs) from Sticker Booking Demo.pdf.',
-      'success'
-    );
+      setIsDemoModalOpen(false);
+      showToast(
+        'Document Loaded!',
+        `Converted "${fName}" into ${parsedRows.length} G-Offset ERP rows.`,
+        'success'
+      );
+    }
   };
 
   const resetWorkspace = () => {
@@ -352,6 +868,7 @@ export default function ProsterOffsetBandrollTool() {
     setActiveCountryFilter(null);
     setUndoStack([]);
     lastRawWorkbookRef.current = null;
+    lastFileNameRef.current = '';
     setGlobalSampleNo('');
     setGlobalUnitPrice('');
     setGlobalItemName('');
@@ -359,10 +876,14 @@ export default function ProsterOffsetBandrollTool() {
     setGlobalPriceUnit('');
     setActiveSourceName('No file inserted yet');
     setUploadStatusText(
-      'Waiting for buyer booking file (.xlsx, .xls, .csv) or click Demo to view sample booking PDF...'
+      'Waiting for buyer booking file (.xlsx, .xls, .csv) or click Demo PDF...'
     );
     setIsSourceLoaded(false);
-    showToast('Workspace Cleared', 'All data removed. Upload a buyer file to begin.', 'info');
+    showToast(
+      'Workspace Cleared',
+      'All data removed. Upload a buyer file or open Demo PDF to begin.',
+      'info'
+    );
   };
 
   // =========================================================================
@@ -370,7 +891,8 @@ export default function ProsterOffsetBandrollTool() {
   // =========================================================================
   const updateBlockField = (blockKey, field, rawVal) => {
     pushUndoSnapshot();
-    const val = field === 'PriceVal' ? (rawVal === '' ? '' : parseFloat(rawVal) || 0) : rawVal.trim();
+    const val =
+      field === 'PriceVal' ? (rawVal === '' ? '' : parseFloat(rawVal) || 0) : rawVal.trim();
     setRows((prev) =>
       prev.map((r) => (getCountryBlockKey(r) === blockKey ? { ...r, [field]: val } : r))
     );
@@ -383,7 +905,11 @@ export default function ProsterOffsetBandrollTool() {
     pushUndoSnapshot();
     setRows((prev) => prev.filter((r) => getCountryBlockKey(r) !== key));
     if (activeCountryFilter === key) setActiveCountryFilter(null);
-    showToast('Block Removed', `Removed ${key} (${count} rows) from the data. Use Undo to restore.`, 'success');
+    showToast(
+      'Block Removed',
+      `Removed ${key} (${count} rows) from the data. Use Undo to restore.`,
+      'success'
+    );
   };
 
   const removeBlockColor = (key, style, color) => {
@@ -396,10 +922,17 @@ export default function ProsterOffsetBandrollTool() {
     pushUndoSnapshot();
     const nextRows = rows.filter((r) => !isMatch(r));
     setRows(nextRows);
-    if (activeCountryFilter && !nextRows.some((r) => getCountryBlockKey(r) === activeCountryFilter)) {
+    if (
+      activeCountryFilter &&
+      !nextRows.some((r) => getCountryBlockKey(r) === activeCountryFilter)
+    ) {
       setActiveCountryFilter(null);
     }
-    showToast('Color Removed', `Removed ${color} from ${key} (${count} rows). Use Undo to restore.`, 'success');
+    showToast(
+      'Color Removed',
+      `Removed ${color} from ${key} (${count} rows). Use Undo to restore.`,
+      'success'
+    );
   };
 
   const toggleCountryFilter = (blockKey) => {
@@ -432,11 +965,17 @@ export default function ProsterOffsetBandrollTool() {
   // GRID FILTERING, CELL EDITS, BULK OPS & RESIZING
   // =========================================================================
   const visibleCols = useMemo(() => {
-    if (!hideEmptyCols || rows.length === 0) return columns;
-    return columns.filter((col) =>
-      rows.some((r) => r[col.key] !== '' && r[col.key] !== null && r[col.key] !== undefined)
-    );
-  }, [hideEmptyCols, rows, columns]);
+    let cols = hideColsAtoI
+      ? columns.filter((c) => !HIDDEN_A_TO_I_LETTERS.includes(c.colLetter))
+      : columns;
+
+    if (hideEmptyCols && rows.length > 0) {
+      cols = cols.filter((col) =>
+        rows.some((r) => r[col.key] !== '' && r[col.key] !== null && r[col.key] !== undefined)
+      );
+    }
+    return cols;
+  }, [hideColsAtoI, hideEmptyCols, rows, columns]);
 
   const filteredRows = useMemo(() => {
     const q = gridSearchInput.toLowerCase().trim();
@@ -527,7 +1066,11 @@ export default function ProsterOffsetBandrollTool() {
       return copy;
     });
     setRows(nextRows);
-    showToast('Find & Replace Complete', `Replaced ${count} occurrences of "${findTextInput}".`, 'success');
+    showToast(
+      'Find & Replace Complete',
+      `Replaced ${count} occurrences of "${findTextInput}".`,
+      'success'
+    );
   };
 
   const addNewERPRow = () => {
@@ -614,416 +1157,8 @@ export default function ProsterOffsetBandrollTool() {
   };
 
   // =========================================================================
-  // 8. FILE UPLOAD, BUYER AUTO-DETECTION & GEMINI AI PARSER
+  // GEMINI AI PARSER & FILE UPLOAD
   // =========================================================================
-  const parseBuyerWorkbookToGOffset = (workbook, fileName) => {
-    const allOutputRows = [];
-
-    for (const sheetName of workbook.SheetNames) {
-      const ws = workbook.Sheets[sheetName];
-      if (!ws || !ws['!ref']) continue;
-      const range = XLSX.utils.decode_range(ws['!ref']);
-
-      const grid = [];
-      for (let r = 0; r <= range.e.r; r++) {
-        const rowArr = [];
-        for (let c = 0; c <= range.e.c; c++) {
-          const cellRef = XLSX.utils.encode_cell({ r, c });
-          const cell = ws[cellRef];
-          rowArr.push(cell && cell.v !== undefined ? cell.v : null);
-        }
-        grid.push(rowArr);
-      }
-
-      if (ws['!merges']) {
-        ws['!merges'].forEach((m) => {
-          const topVal = grid[m.s.r] ? grid[m.s.r][m.s.c] : null;
-          if (topVal !== null) {
-            for (let r = m.s.r; r <= m.e.r; r++) {
-              for (let c = m.s.c; c <= m.e.c; c++) {
-                if (grid[r]) grid[r][c] = topVal;
-              }
-            }
-          }
-        });
-      }
-
-      let detectedItem = globalItemName.trim() || 'Bandrole';
-      let headerPO = '';
-      for (let r = 0; r < Math.min(grid.length, 15); r++) {
-        for (let c = 0; c < grid[r].length; c++) {
-          const val = String(grid[r][c] || '').trim();
-          if (!val) continue;
-          const subMatch = val.match(/Sub\s*:\s*([A-Za-z0-9\s\-]+?)\s+Booking/i);
-          if (subMatch && subMatch[1]) {
-            detectedItem = subMatch[1].trim();
-          }
-          if (/^PO\d+/i.test(val)) {
-            headerPO = val;
-          }
-        }
-      }
-
-      let headerRowIdx = -1;
-      for (let r = 0; r < Math.min(grid.length, 30); r++) {
-        const rowStr = grid[r].map((v) => String(v || '').toLowerCase()).join('|');
-        const hasEntity =
-          rowStr.includes('style') ||
-          rowStr.includes('color') ||
-          rowStr.includes('colour') ||
-          rowStr.includes('article') ||
-          rowStr.includes('ian');
-        const hasMetric =
-          rowStr.includes('qty') ||
-          rowStr.includes('quantity') ||
-          rowStr.includes('size') ||
-          rowStr.includes('country') ||
-          rowStr.includes('block') ||
-          rowStr.includes('po');
-        if (hasEntity && hasMetric) {
-          headerRowIdx = r;
-          break;
-        }
-      }
-      if (headerRowIdx === -1) continue;
-
-      let colSL = -1,
-        colStyle = -1,
-        colPO = -1,
-        colBlock = -1,
-        colDest = -1,
-        colColor = -1,
-        colSize = -1,
-        colMMT = -1,
-        colPacking = -1;
-      let colOrderQty = -1,
-        colQty = -1,
-        colAssortmentQty = -1,
-        colCartonQty = -1,
-        colCtnStickerQty = -1,
-        colBookingQty = -1,
-        colRemark = -1;
-      const sizeCols = [];
-      const headerRow = grid[headerRowIdx];
-      const subHeaderRow = grid[headerRowIdx + 1] || [];
-
-      // Detect whether the sheet uses a "Country" column for CB codes (e.g. CB1) and "Country block" for destination countries
-      let idxCountryOnly = -1,
-        idxCountryBlock = -1,
-        idxDestination = -1;
-      for (let c = 0; c < headerRow.length; c++) {
-        const h1 = String(headerRow[c] || '').toLowerCase().replace(/\s+/g, ' ').trim();
-        if (h1 === 'country') idxCountryOnly = c;
-        else if (h1.includes('country') && h1.includes('block') && !h1.includes('symbol'))
-          idxCountryBlock = c;
-        else if (h1.includes('destination') || h1 === 'dest' || h1.includes('country name'))
-          idxDestination = c;
-      }
-
-      if (idxDestination >= 0) {
-        colDest = idxDestination;
-        colBlock = idxCountryBlock >= 0 ? idxCountryBlock : idxCountryOnly;
-      } else if (idxCountryOnly >= 0 && idxCountryBlock >= 0) {
-        // Inspect sample data rows to see which column holds CB codes (e.g. CB1, CB10) vs destination names
-        let countryOnlyHasCB = false;
-        for (let r = headerRowIdx + 1; r < Math.min(grid.length, headerRowIdx + 8); r++) {
-          const v = String((grid[r] || [])[idxCountryOnly] || '').trim();
-          if (/^cb\s*\d+/i.test(v)) {
-            countryOnlyHasCB = true;
-            break;
-          }
-        }
-        if (countryOnlyHasCB) {
-          colBlock = idxCountryOnly;
-          colDest = idxCountryBlock;
-        } else {
-          colBlock = idxCountryBlock;
-          colDest = idxCountryOnly;
-        }
-      } else {
-        colBlock = idxCountryBlock;
-        colDest = idxCountryOnly;
-      }
-
-      for (let c = 0; c < headerRow.length; c++) {
-        if (c === colBlock || c === colDest) continue;
-        const h1 = String(headerRow[c] || '').toLowerCase().replace(/\s+/g, ' ').trim();
-        const h2 = String(subHeaderRow[c] || '').toLowerCase().replace(/\s+/g, ' ').trim();
-        const combined = `${h1} ${h2}`.trim();
-
-        if (colSL === -1 && (h1 === 'sl' || h1 === 'sl.' || h1 === 'sr' || h1 === 's/l' || h1 === 'no'))
-          colSL = c;
-        else if (colStyle === -1 && (h1.includes('style') || h1.includes('article') || h1.includes('ian')))
-          colStyle = c;
-        else if (
-          colPO === -1 &&
-          (h1 === 'po no' ||
-            h1 === 'po' ||
-            h1.includes('po no') ||
-            h1.includes('order no') ||
-            combined.includes('po no'))
-        )
-          colPO = c;
-        else if (colPacking === -1 && (h1.includes('packing') || h1.includes('assortment detail')))
-          colPacking = c;
-        else if (
-          colMMT === -1 &&
-          (h1 === 'mmt' ||
-            h1.includes('sticker mmt') ||
-            h1.includes('measurement') ||
-            h1.includes('dimension'))
-        )
-          colMMT = c;
-        else if (colColor === -1 && (h1 === 'color' || h1.includes('colour') || h1.includes('color name')))
-          colColor = c;
-        else if (colSize === -1 && (h1 === 'size' || h1 === 'sizes')) colSize = c;
-        else if (colOrderQty === -1 && (h1.includes('order qty') || h1 === 'po qty')) colOrderQty = c;
-        else if (colAssortmentQty === -1 && h1.includes('assortment')) colAssortmentQty = c;
-        else if (colCartonQty === -1 && h1.includes('carton')) colCartonQty = c;
-        else if (
-          colBookingQty === -1 &&
-          (h1.includes('booking qty') ||
-            h1.includes('booking sticker qty') ||
-            combined.includes('booking qty') ||
-            combined.includes('booking sticker qty'))
-        )
-          colBookingQty = c;
-        else if (colCtnStickerQty === -1 && (h1.includes('sticker qty') || combined.includes('sticker qty')))
-          colCtnStickerQty = c;
-        else if (
-          colQty === -1 &&
-          (h1 === 'qty' || h1 === 'quantity' || h1 === 'total' || h1 === 'total qty')
-        )
-          colQty = c;
-        else if (colRemark === -1 && h1.includes('remark')) colRemark = c;
-      }
-
-      const reservedCols = [
-        colSL,
-        colStyle,
-        colPO,
-        colBlock,
-        colDest,
-        colColor,
-        colSize,
-        colMMT,
-        colPacking,
-        colOrderQty,
-        colQty,
-        colAssortmentQty,
-        colCartonQty,
-        colCtnStickerQty,
-        colBookingQty,
-        colRemark,
-      ].filter((idx) => idx >= 0);
-
-      const sizeRegex =
-        /^(xxs|xs|s|m|l|xl|xxl|xxxl|2xl|3xl|4xl|\d{2,3}(\/\d{2,3})?|(xs|s|m|l|xl)\/(xs|s|m|l|xl))$/i;
-
-      // Guard against mistaking the first data row for a size sub-header row
-      const subRowHasEntityData =
-        (colSL >= 0 && subHeaderRow[colSL] !== null && String(subHeaderRow[colSL]).trim() !== '') ||
-        (colStyle >= 0 && subHeaderRow[colStyle] !== null && String(subHeaderRow[colStyle]).trim() !== '') ||
-        (colColor >= 0 && subHeaderRow[colColor] !== null && String(subHeaderRow[colColor]).trim() !== '') ||
-        (colBlock >= 0 && subHeaderRow[colBlock] !== null && String(subHeaderRow[colBlock]).trim() !== '') ||
-        (colDest >= 0 && subHeaderRow[colDest] !== null && String(subHeaderRow[colDest]).trim() !== '');
-
-      const subRowSizeMatches =
-        colSize === -1 && !subRowHasEntityData
-          ? subHeaderRow.filter(
-              (v, idx) => !reservedCols.includes(idx) && sizeRegex.test(String(v || '').trim())
-            ).length
-          : 0;
-
-      const hasSubSizes =
-        colSize === -1 &&
-        !subRowHasEntityData &&
-        (subRowSizeMatches >= 2 || (subRowSizeMatches >= 1 && colBookingQty === -1 && colQty === -1));
-      const dataStartRow = hasSubSizes ? headerRowIdx + 2 : headerRowIdx + 1;
-      const sizeHeaderSource = hasSubSizes ? subHeaderRow : headerRow;
-
-      if (colSize === -1) {
-        for (let c = 0; c < sizeHeaderSource.length; c++) {
-          if (reservedCols.includes(c)) continue;
-          const label = String(sizeHeaderSource[c] || '').trim();
-          if (sizeRegex.test(label)) {
-            sizeCols.push({ colIdx: c, sizeLabel: label });
-          }
-        }
-      }
-
-      const defaultSample = globalSampleNo.trim() || 'OFF003066';
-      const rawPrice = globalUnitPrice.trim();
-      const defaultPrice = rawPrice !== '' ? parseFloat(rawPrice) || 0 : 0.13;
-      const defaultBase = globalBase.trim() || 'PC';
-      const defaultPriceUnit = globalPriceUnit.trim() || '/PC';
-
-      const fileStyleMatch = fileName.match(/(\d{5,7})/);
-      let lastStyle = fileStyleMatch ? fileStyleMatch[1] : '';
-      let lastPO = headerPO;
-      let lastBlock = '';
-      let lastDest = '';
-      let lastColor = '';
-      let lastMMT = '';
-      let lastPacking = '';
-
-      const parseNumericCell = (rawCell) => {
-        if (typeof rawCell === 'number') return rawCell;
-        const cleaned = String(rawCell || '').replace(/pcs?/gi, '').replace(/,/g, '').trim();
-        return cleaned === '' ? NaN : Number(cleaned);
-      };
-
-      for (let r = dataStartRow; r < grid.length; r++) {
-        const row = grid[r];
-        const rowJoined = row.map((v) => String(v || '').toLowerCase().trim()).join(' ');
-        if (!rowJoined) continue;
-
-        const firstNonEmpty = row.find((v) => v !== null && String(v).trim() !== '');
-        const firstToken = String(firstNonEmpty || '').toLowerCase().replace(/\s+/g, ' ').trim();
-        if (
-          /^(grand\s*)?total\b|total\s*=|booking order|delivery\s*date|delivery\s*place|remarks\s*:/.test(
-            firstToken
-          )
-        ) {
-          break;
-        }
-        if (
-          rowJoined.includes('sub total') ||
-          rowJoined.includes('subtotal') ||
-          rowJoined.includes('grand total') ||
-          /\btotal\s*=/.test(rowJoined)
-        ) {
-          continue;
-        }
-
-        if (colStyle >= 0 && row[colStyle] !== null && String(row[colStyle]).trim() !== '') {
-          lastStyle = String(row[colStyle]).trim();
-        }
-        if (colPO >= 0 && row[colPO] !== null && String(row[colPO]).trim() !== '') {
-          lastPO = String(row[colPO]).trim();
-        }
-        if (colBlock >= 0 && row[colBlock] !== null && String(row[colBlock]).trim() !== '') {
-          lastBlock = String(row[colBlock]).trim();
-        }
-        if (colDest >= 0 && row[colDest] !== null && String(row[colDest]).trim() !== '') {
-          lastDest = String(row[colDest]).trim();
-        }
-        if (colMMT >= 0 && row[colMMT] !== null && String(row[colMMT]).trim() !== '') {
-          lastMMT = String(row[colMMT]).trim();
-        }
-        if (colPacking >= 0 && row[colPacking] !== null && String(row[colPacking]).trim() !== '') {
-          lastPacking = String(row[colPacking]).trim();
-        }
-
-        const rawColor = colColor >= 0 && row[colColor] !== null ? String(row[colColor]).trim() : '';
-        if (colSize >= 0) {
-          if (rawColor !== '') lastColor = rawColor;
-        } else {
-          lastColor = rawColor;
-        }
-
-        const activeColor = colSize >= 0 ? lastColor : rawColor;
-        if (!lastStyle && !activeColor) continue;
-        if (colColor >= 0 && !activeColor) continue;
-
-        const cleanBlock = lastBlock
-          .replace(/^(CB)\s+(\d+)$/i, '$1$2')
-          .toUpperCase()
-          .replace(/^CB(\d+)$/, 'CB$1');
-        const normalizedBlock =
-          cleanBlock === 'CB2/CB2'
-            ? 'CB2/CB2 2'
-            : cleanBlock ||
-              (sheetName && /^cb\d+/i.test(sheetName.trim()) ? sheetName.trim() : 'DEFAULT');
-
-        if (colSize >= 0) {
-          // Vertical Size-column layout
-          const rawSize = row[colSize] !== null ? String(row[colSize]).trim() : '';
-          if (!rawSize) continue;
-          const normalizedSize = rawSize.toUpperCase();
-
-          let qty = NaN;
-          if (colBookingQty >= 0) qty = parseNumericCell(row[colBookingQty]);
-          if ((isNaN(qty) || qty <= 0) && colCtnStickerQty >= 0)
-            qty = parseNumericCell(row[colCtnStickerQty]);
-          if ((isNaN(qty) || qty <= 0) && colQty >= 0) qty = parseNumericCell(row[colQty]);
-
-          if (!isNaN(qty) && qty > 0) {
-            allOutputRows.push(
-              createBlankERPRow({
-                SampleNo: defaultSample,
-                KeyEntry1: lastStyle,
-                KeyEntry2: activeColor,
-                KeyEntry3: lastPO,
-                KeyEntry4: lastMMT || lastPacking,
-                KeyEntry6: normalizedSize,
-                KeyEntry7: normalizedBlock,
-                KeyEntry8: lastDest || 'ALL',
-                KeyEntry9: detectedItem,
-                BreakDownQTY: qty,
-                Base: defaultBase,
-                PriceVal: defaultPrice,
-                PriceUnit: defaultPriceUnit,
-              })
-            );
-          }
-        } else if (sizeCols.length > 0) {
-          // Horizontal Size-matrix layout
-          sizeCols.forEach((sc) => {
-            const qty = parseNumericCell(row[sc.colIdx]);
-            if (!isNaN(qty) && qty > 0) {
-              allOutputRows.push(
-                createBlankERPRow({
-                  SampleNo: defaultSample,
-                  KeyEntry1: lastStyle,
-                  KeyEntry2: activeColor,
-                  KeyEntry3: lastPO,
-                  KeyEntry4: lastMMT || lastPacking,
-                  KeyEntry6: sc.sizeLabel,
-                  KeyEntry7: normalizedBlock,
-                  KeyEntry8: lastDest || 'ALL',
-                  KeyEntry9: detectedItem,
-                  BreakDownQTY: qty,
-                  Base: defaultBase,
-                  PriceVal: defaultPrice,
-                  PriceUnit: defaultPriceUnit,
-                })
-              );
-            }
-          });
-        } else {
-          // Single total quantity column layout without size breakdown
-          let qty = NaN;
-          if (colBookingQty >= 0) qty = parseNumericCell(row[colBookingQty]);
-          if ((isNaN(qty) || qty <= 0) && colCtnStickerQty >= 0)
-            qty = parseNumericCell(row[colCtnStickerQty]);
-          if ((isNaN(qty) || qty <= 0) && colQty >= 0) qty = parseNumericCell(row[colQty]);
-
-          if (!isNaN(qty) && qty > 0) {
-            allOutputRows.push(
-              createBlankERPRow({
-                SampleNo: defaultSample,
-                KeyEntry1: lastStyle,
-                KeyEntry2: activeColor,
-                KeyEntry3: lastPO,
-                KeyEntry4: lastMMT || lastPacking,
-                KeyEntry6: '',
-                KeyEntry7: normalizedBlock,
-                KeyEntry8: lastDest || 'ALL',
-                KeyEntry9: detectedItem,
-                BreakDownQTY: qty,
-                Base: defaultBase,
-                PriceVal: defaultPrice,
-                PriceUnit: defaultPriceUnit,
-              })
-            );
-          }
-        }
-      }
-    }
-    return allOutputRows;
-  };
-
   const analyzeWithGeminiAI = async (silentFallback = false) => {
     if (!lastRawWorkbookRef.current) {
       if (!silentFallback) {
@@ -1042,23 +1177,25 @@ export default function ProsterOffsetBandrollTool() {
       const ws = lastRawWorkbookRef.current.Sheets[sheetName];
       const csvSnapshot = XLSX.utils.sheet_to_csv(ws).slice(0, 12000);
 
-      const defaultSample = globalSampleNo.trim() || 'OFF003066';
+      const defaultSample = globalSampleNo.trim();
       const rawPrice = globalUnitPrice.trim();
-      const defaultPrice = rawPrice !== '' ? parseFloat(rawPrice) || 0 : 0.13;
+      const defaultPrice = rawPrice !== '' ? parseFloat(rawPrice) || 0 : '';
       const defaultBase = globalBase.trim() || 'PC';
       const defaultPriceUnit = globalPriceUnit.trim() || '/PC';
+      const fallbackItem = globalItemName.trim();
 
-      const prompt = `Extract all garment trim/bandrole/offset booking breakdown rows from this buyer spreadsheet CSV and return a JSON array of objects.
+      const prompt = `Extract all garment trim/bandrole/sticker/offset booking breakdown rows from this buyer spreadsheet CSV and return a JSON array of objects.
 Each object must have:
-- "styleNo": string (e.g. "532559-A")
-- "color": string (e.g. "BROWN")
-- "poNo": string (e.g. "PO8261001")
-- "size": string (e.g. "36")
-- "countryBlock": string (e.g. "CB2/CB2 2")
-- "destination": string (e.g. "LT/PL")
-- "item": string (e.g. "Bandrole")
-- "qty": number (integer breakdown quantity > 0)
-Propagate merged or omitted PO NO, Country Block, and Destination values down to all child color rows.
+- "styleNo": string (e.g. "541855")
+- "color": string (e.g. "Black")
+- "poNo": string (e.g. "PO8261110")
+- "mmt": string (e.g. "L-17XH-11CM")
+- "size": string (e.g. "S")
+- "countryBlock": string (e.g. "CB1")
+- "destination": string (e.g. "IT, IT")
+- "item": string (e.g. "Solid Carton sticker")
+- "qty": number (integer booking breakdown quantity > 0)
+Propagate merged or omitted Style NO, PO NO, Country Block, Destination, MMT, and Color values down to all child rows.
 CSV Data:
 ${csvSnapshot}`;
 
@@ -1074,6 +1211,7 @@ ${csvSnapshot}`;
                 styleNo: { type: 'STRING' },
                 color: { type: 'STRING' },
                 poNo: { type: 'STRING' },
+                mmt: { type: 'STRING' },
                 size: { type: 'STRING' },
                 countryBlock: { type: 'STRING' },
                 destination: { type: 'STRING' },
@@ -1111,22 +1249,37 @@ ${csvSnapshot}`;
         setActiveCountryFilter(null);
         const mappedRows = extracted
           .filter((item) => Number(item.qty) > 0)
-          .map((item) =>
-            createBlankERPRow({
+          .map((item) => {
+            const cleanCb = item.countryBlock || 'DEFAULT';
+            const cleanDest = String(item.destination || '')
+              .replace(/\s*,\s*/g, ', ')
+              .replace(/\s+/g, ' ')
+              .trim();
+            const ke7 = separateDestination
+              ? cleanCb
+              : formatCombinedCountryBlock(cleanCb, cleanDest);
+            const ke8 = separateDestination
+              ? cleanDest && cleanDest.toUpperCase() !== 'ALL'
+                ? cleanDest
+                : ''
+              : '';
+
+            return createBlankERPRow({
               SampleNo: defaultSample,
               KeyEntry1: item.styleNo || '',
               KeyEntry2: item.color || '',
               KeyEntry3: item.poNo || '',
+              KeyEntry4: item.mmt || '',
               KeyEntry6: item.size || '',
-              KeyEntry7: item.countryBlock || 'DEFAULT',
-              KeyEntry8: item.destination || 'ALL',
-              KeyEntry9: item.item || 'Bandrole',
+              KeyEntry7: ke7,
+              KeyEntry8: ke8,
+              KeyEntry9: item.item || fallbackItem,
               BreakDownQTY: Number(item.qty) || 0,
               Base: defaultBase,
               PriceVal: defaultPrice,
               PriceUnit: defaultPriceUnit,
-            })
-          );
+            });
+          });
 
         setRows(mappedRows);
         const firstRow = mappedRows[0];
@@ -1136,13 +1289,18 @@ ${csvSnapshot}`;
         setGlobalBase(firstRow.Base || '');
         setGlobalPriceUnit(firstRow.PriceUnit || '');
         setIsSourceLoaded(true);
+
         showToast(
           'AI Smart Detection Complete',
           `Extracted ${mappedRows.length} G-Offset ERP rows via Gemini AI.`,
           'success'
         );
       } else {
-        showToast('No Rows Extracted', 'Could not extract structured breakdown rows from this file.', 'error');
+        showToast(
+          'No Rows Extracted',
+          'Could not extract structured breakdown rows from this file.',
+          'error'
+        );
       }
     } catch (err) {
       console.error(err);
@@ -1157,6 +1315,7 @@ ${csvSnapshot}`;
   };
 
   const processBuyerFile = (file) => {
+    lastFileNameRef.current = file.name;
     setActiveSourceName(file.name);
     setUploadStatusText(`Detected file: ${file.name}`);
 
@@ -1197,7 +1356,11 @@ ${csvSnapshot}`;
         }
       } catch (err) {
         console.error(err);
-        showToast('File Read Error', 'Could not parse file. Ensure it is a valid .xlsx, .xls, or .csv.', 'error');
+        showToast(
+          'File Read Error',
+          'Could not parse file. Ensure it is a valid .xlsx, .xls, or .csv.',
+          'error'
+        );
       }
     };
     reader.readAsArrayBuffer(file);
@@ -1261,6 +1424,25 @@ ${csvSnapshot}`;
     );
   };
 
+  // =========================================================================
+  // DYNAMIC PDF PREVIEW DATA (UPLOADED WORKBOOK OR SAMPLE MODEL)
+  // =========================================================================
+  const uploadedPreviewSheet = useMemo(() => {
+    if (!isDemoModalOpen || !lastRawWorkbookRef.current) return null;
+    const sheetName = lastRawWorkbookRef.current.SheetNames[0];
+    const ws = lastRawWorkbookRef.current.Sheets[sheetName];
+    const aoa = XLSX.utils.sheet_to_json(ws, { header: 1, defval: '' }).filter((r) =>
+      r.some((c) => String(c).trim() !== '')
+    );
+    return {
+      fileName: lastFileNameRef.current || 'Uploaded Booking',
+      sheetName,
+      aoa,
+    };
+  }, [isDemoModalOpen, isSourceLoaded]);
+
+  const sampleBookingModel = useMemo(() => buildDynamicSampleBookingModel(), []);
+
   const densityClasses = {
     auto: 'grid grid-cols-1 min-[480px]:grid-cols-2 md:grid-cols-3 xl:grid-cols-4 2xl:grid-cols-5 gap-3',
     5: 'grid grid-cols-1 min-[480px]:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 gap-2.5',
@@ -1270,7 +1452,6 @@ ${csvSnapshot}`;
 
   return (
     <div className="min-h-screen bg-slate-50 text-slate-900 font-sans antialiased flex flex-col selection:bg-indigo-100 selection:text-indigo-900">
-      {/* Print & Custom Scrollbar / Resize Handle Styles */}
       <style>{`
         .row-resize-handle {
           position: absolute;
@@ -1427,10 +1608,9 @@ ${csvSnapshot}`;
                 <button
                   type="button"
                   onClick={() => setIsDemoModalOpen(true)}
-                  className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg text-xs font-extrabold bg-amber-100 text-amber-900 border border-amber-300 hover:bg-amber-200 transition"
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold bg-amber-100 text-amber-900 border border-amber-300 hover:bg-amber-200 transition"
                 >
-                  <Eye className="w-3.5 h-3.5 text-amber-700" />
-                  Demo
+                  Demo PDF
                 </button>
                 <button
                   type="button"
@@ -1503,7 +1683,7 @@ ${csvSnapshot}`;
             </div>
           </div>
 
-          {/* Card 2: Global ERP Defaults & Batch Override (Shown once data is loaded) */}
+          {/* Card 2: Global ERP Defaults & Batch Override */}
           {rows.length > 0 && (
             <div className="bg-white rounded-2xl border border-slate-200/90 p-5 sm:p-6 shadow-xs flex flex-col justify-between">
               <div>
@@ -1842,7 +2022,7 @@ ${csvSnapshot}`;
                   </button>
                 </div>
 
-                {/* Smart View, Hide Empty Cols, Row Height Presets & Actions */}
+                {/* Smart View, Dest Mode, Cols A–I Toggle, Hide Empty Cols, Row Height Presets & Actions */}
                 <div className="flex flex-wrap items-center gap-2">
                   <div className="flex items-center bg-white border border-slate-200 rounded-xl px-2.5 py-1.5 text-xs font-bold">
                     <span className="text-slate-500 mr-1.5">View:</span>
@@ -1855,14 +2035,32 @@ ${csvSnapshot}`;
                       <option value="country">Grouped by Country Block</option>
                       <option value="style">Grouped by Style &amp; Color</option>
                     </select>
+                    <span className="mx-2 text-slate-300">|</span>
+                    <span className="text-slate-500 mr-1.5">Dest:</span>
+                    <select
+                      value={separateDestination ? 'separate' : 'combined'}
+                      onChange={(e) => handleSetSeparateDestinationMode(e.target.value === 'separate')}
+                      className="bg-transparent text-indigo-700 focus:outline-none"
+                    >
+                      <option value="combined">Block + Dist</option>
+                      <option value="separate">Separate Block and Dist</option>
+                    </select>
                   </div>
+
+                  <button
+                    type="button"
+                    onClick={() => setHideColsAtoI((prev) => !prev)}
+                    className="px-3 py-1.5 rounded-xl text-xs font-bold bg-indigo-50 border border-indigo-200 text-indigo-800 hover:bg-indigo-100 transition"
+                  >
+                    {hideColsAtoI ? 'Show Cols A–I' : 'Hide Cols A–I'}
+                  </button>
 
                   <button
                     type="button"
                     onClick={() => setHideEmptyCols((prev) => !prev)}
                     className="px-3 py-1.5 rounded-xl text-xs font-bold bg-white border border-slate-200 text-slate-700 hover:bg-slate-100 transition"
                   >
-                    {hideEmptyCols ? 'Show All 23 Cols' : 'Hide Empty Cols'}
+                    {hideEmptyCols ? 'Show All Cols' : 'Hide Empty Cols'}
                   </button>
 
                   <div className="flex items-center bg-white border border-slate-200 rounded-xl p-0.5 text-xs font-bold">
@@ -2170,7 +2368,7 @@ ${csvSnapshot}`;
         )}
       </main>
 
-      {/* DEMO PDF VIEWER MODAL (Sticker Booking Demo.pdf) */}
+      {/* DYNAMIC DEMO PDF / DOCUMENT VIEWER MODAL */}
       {isDemoModalOpen && (
         <div
           onClick={(e) => {
@@ -2189,10 +2387,12 @@ ${csvSnapshot}`;
                   PDF
                 </span>
                 <h3 id="demoPdfModalTitle" className="text-sm sm:text-base font-bold truncate">
-                  Sticker Booking Demo.pdf
+                  {uploadedPreviewSheet
+                    ? `${uploadedPreviewSheet.fileName} — Document Preview`
+                    : `${sampleBookingModel.fileName} — Buyer Carton Sticker Booking`}
                 </h3>
                 <span className="hidden md:inline-block text-xs text-slate-400 font-mono">
-                  Page 1 of 1 &bull; Prostar Apparels Ltd
+                  Page 1 of 1
                 </span>
               </div>
 
@@ -2226,285 +2426,165 @@ ${csvSnapshot}`;
               </div>
             </div>
 
-            {/* PDF Printable Sheet */}
+            {/* Dynamic PDF Document Viewport Canvas */}
             <div className="flex-1 overflow-auto p-3 sm:p-6 bg-slate-700/80">
               <div
                 id="demoPdfPrintableSheet"
                 className="bg-white text-slate-900 max-w-[1050px] mx-auto rounded-lg shadow-2xl border border-slate-300 p-4 sm:p-8 space-y-4 text-xs sm:text-sm"
               >
-                <div className="text-center border-b-2 border-slate-800 pb-3">
-                  <h2 className="text-xl sm:text-2xl font-extrabold tracking-tight text-slate-900 uppercase">
-                    Prostar Apparels Ltd
-                  </h2>
-                  <p className="text-xs sm:text-sm text-slate-700 font-medium">
-                    Potka, Kapasia Road, Gosingga, Sreepur, Gazipur, Bangladesh
-                  </p>
-                  <p className="text-xs text-slate-600 mt-0.5">
-                    Telephone: +880 9609000505 &nbsp;|&nbsp; Cell# +88-01710-146547 &nbsp;|&nbsp; Email:{' '}
-                    <span className="underline text-blue-700">zhu.junao@jnjdhaka.com</span>
-                  </p>
-                </div>
-
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs sm:text-sm">
-                  <div className="space-y-1">
-                    <p>
-                      <span className="font-bold">Attn:</span> Mr. Maud
-                    </p>
-                    <p>
-                      <span className="font-bold">From:</span> Zhu Jun Ao
-                    </p>
-                  </div>
-                  <div className="sm:text-right space-y-1">
-                    <p>
-                      <span className="font-bold">PO NO:</span>{' '}
-                      <span className="font-mono font-bold bg-amber-100 px-2 py-0.5 rounded border border-amber-300">
-                        PO8261110
+                {uploadedPreviewSheet ? (
+                  <>
+                    <div className="border-b-2 border-slate-900 pb-3 flex flex-wrap justify-between items-center gap-2">
+                      <div>
+                        <h4 className="text-lg font-extrabold text-slate-900">
+                          {uploadedPreviewSheet.fileName}
+                        </h4>
+                        <p className="text-xs text-slate-500">
+                          Sheet: {uploadedPreviewSheet.sheetName} &bull;{' '}
+                          {uploadedPreviewSheet.aoa.length} non-empty rows
+                        </p>
+                      </div>
+                      <span className="px-2.5 py-1 rounded bg-slate-100 border border-slate-300 text-xs font-mono font-bold">
+                        Dynamic Document Render
                       </span>
-                    </p>
-                    <p>
-                      <span className="font-bold">Booking Order Date:</span> 24-Sep
-                    </p>
-                  </div>
-                </div>
+                    </div>
+                    <div className="overflow-x-auto">
+                      <table className="w-full border-collapse border border-slate-400 text-[11px]">
+                        <tbody>
+                          {uploadedPreviewSheet.aoa.slice(0, 60).map((r, idx) => (
+                            <tr key={idx} className={idx === 0 ? 'bg-slate-100 font-bold' : ''}>
+                              {r.map((cell, ci) => (
+                                <td
+                                  key={ci}
+                                  className="border border-slate-300 px-2 py-1 whitespace-nowrap"
+                                >
+                                  {cell}
+                                </td>
+                              ))}
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  </>
+                ) : (
+                  (() => {
+                    const m = sampleBookingModel;
+                    const totalQty = m.rows.reduce((s, r) => s + (Number(r[9]) || 0), 0);
+                    const totalCtn = m.rows.reduce((s, r) => s + (Number(r[11]) || 0), 0);
+                    const totalSticker = m.rows.reduce((s, r) => s + (Number(r[12]) || 0), 0);
+                    const totalBooking = m.rows.reduce((s, r) => s + (Number(r[13]) || 0), 0);
 
-                <div className="bg-slate-100 border border-slate-300 px-3 py-2 rounded font-bold text-slate-900 text-xs sm:text-sm">
-                  Sub: Solid Carton sticker Booking for LIDL BUYER (Style -541855)
-                </div>
+                    return (
+                      <>
+                        <div className="flex flex-wrap justify-between items-start gap-4 border-b-2 border-slate-900 pb-3">
+                          <div>
+                            <h4 className="text-xl font-extrabold tracking-tight text-slate-900">
+                              {m.company}
+                            </h4>
+                            <p className="text-xs text-slate-600">
+                              {m.address1}, {m.address2}
+                            </p>
+                            <p className="text-xs text-slate-600">
+                              Tel: {m.phone} | Cell: {m.cell} | Email: {m.email}
+                            </p>
+                          </div>
+                          <div className="text-right">
+                            <span className="inline-block px-3 py-1 rounded bg-slate-900 text-white font-mono font-bold text-xs">
+                              {m.poNo}
+                            </span>
+                            <p className="text-xs text-slate-600 mt-1">
+                              Attn: <strong>{m.attn}</strong> | From: <strong>{m.from}</strong>
+                            </p>
+                          </div>
+                        </div>
 
-                <div className="overflow-x-auto border border-slate-800">
-                  <table className="w-full border-collapse text-[11px] sm:text-xs text-center">
-                    <thead>
-                      <tr className="bg-slate-200 text-slate-900 font-bold border-b border-slate-800">
-                        <th className="border-r border-slate-800 px-1.5 py-2">SL</th>
-                        <th className="border-r border-slate-800 px-2 py-2">Style NO</th>
-                        <th className="border-r border-slate-800 px-2 py-2">PO NO</th>
-                        <th className="border-r border-slate-800 px-1.5 py-2">Country Block</th>
-                        <th className="border-r border-slate-800 px-2 py-2">Destination</th>
-                        <th className="border-r border-slate-800 px-2 py-2">
-                          Country block symbol / Logistics info.
-                        </th>
-                        <th className="border-r border-slate-800 px-2 py-2">Packing Details</th>
-                        <th className="border-r border-slate-800 px-2 py-2">MMT</th>
-                        <th className="border-r border-slate-800 px-2 py-2">Color</th>
-                        <th className="border-r border-slate-800 px-2 py-2">Size</th>
-                        <th className="border-r border-slate-800 px-2 py-2">QTY</th>
-                        <th className="border-r border-slate-800 px-1.5 py-2">Assortment Qty</th>
-                        <th className="border-r border-slate-800 px-1.5 py-2">Carton qty</th>
-                        <th className="border-r border-slate-800 px-1.5 py-2">CTN Sticker Qty</th>
-                        <th className="border-r border-slate-800 px-2 py-2 bg-amber-100">
-                          Booking Qty pcs
-                        </th>
-                        <th className="px-2 py-2">Remark</th>
-                      </tr>
-                    </thead>
-                    <tbody className="divide-y divide-slate-400">
-                      <tr>
-                        <td rowSpan={10} className="border-r border-slate-800 font-bold align-middle">
-                          1
-                        </td>
-                        <td rowSpan={10} className="border-r border-slate-800 font-mono font-bold align-middle">
-                          541855
-                        </td>
-                        <td
-                          rowSpan={10}
-                          className="border-r border-slate-800 font-mono font-bold align-middle"
-                        >
-                          PO8261110
-                        </td>
-                        <td rowSpan={10} className="border-r border-slate-800 font-mono font-bold align-middle">
-                          CB8
-                        </td>
-                        <td
-                          rowSpan={10}
-                          className="border-r border-slate-800 text-[10px] leading-tight font-medium align-middle max-w-[130px]"
-                        >
-                          OSAT/OSBE/
-                          <br />
-                          OSCZ/OSDE/
-                          <br />
-                          OSES/OSFR/
-                          <br />
-                          OSNL/OSPL/
-                          <br />
-                          OSPT/OSSK/
-                        </td>
-                        <td rowSpan={10} className="border-r border-slate-800 font-bold align-middle">
-                          日 8
-                        </td>
-                        <td rowSpan={10} className="border-r border-slate-800 font-medium align-middle">
-                          Solid Packing
-                        </td>
-                        <td
-                          rowSpan={10}
-                          className="border-r border-slate-800 font-mono text-[11px] align-middle"
-                        >
-                          L-17XH-11CM
-                        </td>
-                        <td
-                          rowSpan={5}
-                          className="border-r border-slate-800 font-bold align-middle bg-slate-50"
-                        >
-                          Black
-                        </td>
-                        <td className="border-r border-slate-800 font-semibold py-1">S</td>
-                        <td className="border-r border-slate-800 py-1">170 Pcs</td>
-                        <td className="border-r border-slate-800 py-1">10</td>
-                        <td className="border-r border-slate-800 py-1">17</td>
-                        <td className="border-r border-slate-800 py-1">68</td>
-                        <td className="border-r border-slate-800 font-mono font-bold py-1 bg-amber-50">
-                          88
-                        </td>
-                        <td rowSpan={10} className="font-bold align-middle">
-                          PAL
-                        </td>
-                      </tr>
-                      <tr>
-                        <td className="border-r border-slate-800 font-semibold py-1">M</td>
-                        <td className="border-r border-slate-800 py-1">500 Pcs</td>
-                        <td className="border-r border-slate-800 py-1">10</td>
-                        <td className="border-r border-slate-800 py-1">50</td>
-                        <td className="border-r border-slate-800 py-1">200</td>
-                        <td className="border-r border-slate-800 font-mono font-bold py-1 bg-amber-50">
-                          220
-                        </td>
-                      </tr>
-                      <tr>
-                        <td className="border-r border-slate-800 font-semibold py-1">L</td>
-                        <td className="border-r border-slate-800 py-1">710 Pcs</td>
-                        <td className="border-r border-slate-800 py-1">10</td>
-                        <td className="border-r border-slate-800 py-1">71</td>
-                        <td className="border-r border-slate-800 py-1">284</td>
-                        <td className="border-r border-slate-800 font-mono font-bold py-1 bg-amber-50">
-                          304
-                        </td>
-                      </tr>
-                      <tr>
-                        <td className="border-r border-slate-800 font-semibold py-1">XL</td>
-                        <td className="border-r border-slate-800 py-1">620 Pcs</td>
-                        <td className="border-r border-slate-800 py-1">10</td>
-                        <td className="border-r border-slate-800 py-1">62</td>
-                        <td className="border-r border-slate-800 py-1">248</td>
-                        <td className="border-r border-slate-800 font-mono font-bold py-1 bg-amber-50">
-                          268
-                        </td>
-                      </tr>
-                      <tr>
-                        <td className="border-r border-slate-800 font-semibold py-1">XXL</td>
-                        <td className="border-r border-slate-800 py-1">460 Pcs</td>
-                        <td className="border-r border-slate-800 py-1">10</td>
-                        <td className="border-r border-slate-800 py-1">46</td>
-                        <td className="border-r border-slate-800 py-1">184</td>
-                        <td className="border-r border-slate-800 font-mono font-bold py-1 bg-amber-50">
-                          204
-                        </td>
-                      </tr>
-                      <tr className="border-t-2 border-slate-800">
-                        <td
-                          rowSpan={5}
-                          className="border-r border-slate-800 font-bold align-middle bg-amber-950/5"
-                        >
-                          Brown
-                        </td>
-                        <td className="border-r border-slate-800 font-semibold py-1">S</td>
-                        <td className="border-r border-slate-800 py-1">130 Pcs</td>
-                        <td className="border-r border-slate-800 py-1">10</td>
-                        <td className="border-r border-slate-800 py-1">13</td>
-                        <td className="border-r border-slate-800 py-1">52</td>
-                        <td className="border-r border-slate-800 font-mono font-bold py-1 bg-amber-50">
-                          72
-                        </td>
-                      </tr>
-                      <tr>
-                        <td className="border-r border-slate-800 font-semibold py-1">M</td>
-                        <td className="border-r border-slate-800 py-1">330 Pcs</td>
-                        <td className="border-r border-slate-800 py-1">10</td>
-                        <td className="border-r border-slate-800 py-1">33</td>
-                        <td className="border-r border-slate-800 py-1">132</td>
-                        <td className="border-r border-slate-800 font-mono font-bold py-1 bg-amber-50">
-                          152
-                        </td>
-                      </tr>
-                      <tr>
-                        <td className="border-r border-slate-800 font-semibold py-1">L</td>
-                        <td className="border-r border-slate-800 py-1">500 Pcs</td>
-                        <td className="border-r border-slate-800 py-1">10</td>
-                        <td className="border-r border-slate-800 py-1">50</td>
-                        <td className="border-r border-slate-800 py-1">200</td>
-                        <td className="border-r border-slate-800 font-mono font-bold py-1 bg-amber-50">
-                          220
-                        </td>
-                      </tr>
-                      <tr>
-                        <td className="border-r border-slate-800 font-semibold py-1">XL</td>
-                        <td className="border-r border-slate-800 py-1">460 Pcs</td>
-                        <td className="border-r border-slate-800 py-1">10</td>
-                        <td className="border-r border-slate-800 py-1">46</td>
-                        <td className="border-r border-slate-800 py-1">184</td>
-                        <td className="border-r border-slate-800 font-mono font-bold py-1 bg-amber-50">
-                          204
-                        </td>
-                      </tr>
-                      <tr>
-                        <td className="border-r border-slate-800 font-semibold py-1">XXL</td>
-                        <td className="border-r border-slate-800 py-1">290 Pcs</td>
-                        <td className="border-r border-slate-800 py-1">10</td>
-                        <td className="border-r border-slate-800 py-1">29</td>
-                        <td className="border-r border-slate-800 py-1">116</td>
-                        <td className="border-r border-slate-800 font-mono font-bold py-1 bg-amber-50">
-                          136
-                        </td>
-                      </tr>
-                      <tr className="bg-slate-200 font-extrabold border-t-2 border-slate-800">
-                        <td colSpan={10} className="border-r border-slate-800 py-2 text-right pr-4">
-                          TOTAL =
-                        </td>
-                        <td className="border-r border-slate-800 py-2">4170 Pcs</td>
-                        <td className="border-r border-slate-800 py-2">—</td>
-                        <td className="border-r border-slate-800 py-2">417 Pcs</td>
-                        <td className="border-r border-slate-800 py-2">1668 Pcs</td>
-                        <td className="border-r border-slate-800 py-2 bg-amber-200">1868 Pcs</td>
-                        <td className="py-2"></td>
-                      </tr>
-                    </tbody>
-                  </table>
-                </div>
+                        <div className="bg-amber-50 border border-amber-300 rounded px-3 py-2 font-bold text-slate-900 text-xs sm:text-sm">
+                          Sub: {m.subject}
+                        </div>
 
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 pt-2 text-xs">
-                  <div className="space-y-1">
-                    <p>
-                      <span className="font-bold">Booking Order Date:</span> 24-Sep
-                    </p>
-                    <p>
-                      <span className="font-bold">Delivery Place:</span> Prostar Apparels Ltd
-                    </p>
-                    <p>
-                      <span className="font-bold">Delivery Date:</span> 26-Sep
-                    </p>
-                    <p className="pt-1 italic text-slate-700">Plz provide the P/I asap.</p>
-                  </div>
-                  <div className="sm:text-right space-y-1">
-                    <p className="font-semibold">Thanks &amp; Best Regards</p>
-                    <p className="font-bold text-slate-900">
-                      Mr. Zhu Jun Ao, General Manager, Prostar Apparels Ltd.
-                    </p>
-                    <p className="text-slate-600">Cell# +88-01710-146547</p>
-                  </div>
-                </div>
+                        <div className="overflow-x-auto">
+                          <table className="w-full border-collapse border border-slate-400 text-[11px]">
+                            <thead>
+                              <tr className="bg-slate-200 text-slate-900 font-bold">
+                                {m.headers.map((h, i) => (
+                                  <th
+                                    key={i}
+                                    className="border border-slate-400 px-2 py-1.5 text-left"
+                                  >
+                                    {h}
+                                  </th>
+                                ))}
+                              </tr>
+                            </thead>
+                            <tbody>
+                              {m.rows.map((r, ri) => (
+                                <tr key={ri}>
+                                  {r.map((cell, ci) => (
+                                    <td
+                                      key={ci}
+                                      className={`border border-slate-300 px-2 py-1 ${
+                                        [9, 10, 11, 12, 13].includes(ci)
+                                          ? 'text-right font-mono'
+                                          : ''
+                                      }`}
+                                    >
+                                      {cell}
+                                    </td>
+                                  ))}
+                                </tr>
+                              ))}
+                              <tr className="bg-slate-100 font-extrabold">
+                                <td
+                                  colSpan={9}
+                                  className="border border-slate-400 px-2 py-1.5 text-right"
+                                >
+                                  TOTAL =
+                                </td>
+                                <td className="border border-slate-400 px-2 py-1.5 text-right font-mono">
+                                  {totalQty.toLocaleString()} Pcs
+                                </td>
+                                <td className="border border-slate-400 px-2 py-1.5"></td>
+                                <td className="border border-slate-400 px-2 py-1.5 text-right font-mono">
+                                  {totalCtn.toLocaleString()}
+                                </td>
+                                <td className="border border-slate-400 px-2 py-1.5 text-right font-mono">
+                                  {totalSticker.toLocaleString()} Pcs
+                                </td>
+                                <td className="border border-slate-400 px-2 py-1.5 text-right font-mono text-indigo-800">
+                                  {totalBooking.toLocaleString()} Pcs
+                                </td>
+                                <td className="border border-slate-400 px-2 py-1.5"></td>
+                              </tr>
+                            </tbody>
+                          </table>
+                        </div>
 
-                <div className="grid grid-cols-2 sm:grid-cols-4 gap-4 pt-6 border-t border-slate-300 text-center text-xs font-bold text-slate-700">
-                  <div>
-                    <div className="border-t border-slate-500 pt-1">Prepared By</div>
-                  </div>
-                  <div>
-                    <div className="border-t border-slate-500 pt-1">Checked By</div>
-                  </div>
-                  <div>
-                    <div className="border-t border-slate-500 pt-1">Merchandising Manager</div>
-                  </div>
-                  <div>
-                    <div className="border-t border-slate-500 pt-1">General Manager</div>
-                  </div>
-                </div>
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-2 text-xs text-slate-700 border-t border-slate-300">
+                          <div>
+                            <p>
+                              <strong>Booking Order Date:</strong> {m.bookingDate}
+                            </p>
+                            <p>
+                              <strong>Delivery Place:</strong> {m.deliveryPlace}
+                            </p>
+                            <p>
+                              <strong>Delivery Date:</strong> {m.deliveryDate}
+                            </p>
+                            <p className="mt-2 italic">Plz provide the P/I asap.</p>
+                          </div>
+                          <div className="sm:text-right">
+                            <p>Thanks &amp; Best Regards,</p>
+                            <p className="font-bold text-slate-900 mt-1">
+                              Mr. Zhu Jun Ao, General Manager, Prostar Apparels Ltd.
+                            </p>
+                            <p>Cell# +88-01710-146547</p>
+                          </div>
+                        </div>
+                      </>
+                    );
+                  })()
+                )}
               </div>
             </div>
           </div>
