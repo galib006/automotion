@@ -11,6 +11,8 @@ export const INITIAL_MENUS = [
   { id: 'handa', label: 'Handa', path: '/buyer/handa', type: 'buyer', color: 'sky', visible: true },
   { id: 'gmm-offset', label: 'G-M.M Offset', path: '/buyer/gmm-offset', type: 'buyer', color: 'fuchsia', visible: true },
   { id: 'crosswear', label: 'Crosswear', path: '/buyer/crosswear', type: 'buyer', color: 'lime', visible: true },
+  { id: 'cut-n-sew', label: 'Cut & Sew', path: '/buyer/cut-n-sew', type: 'buyer', color: 'lime', visible: true },
+  { id: 'proster', label: 'Proster', path: '/buyer/proster', type: 'buyer', color: 'lime', visible: true },
   { id: 'internal-hr', label: 'Internal / HR', path: '/buyer/internal-hr', type: 'buyer', color: 'slate', visible: true },
 ];
 
@@ -169,15 +171,6 @@ export const INITIAL_AUTOMATIONS = [
     pinned: false,
   },
   {
-    id: 'auto-18',
-    menuId: 'internal-hr',
-    title: 'AttendFlow Pro — Automated HR & Attendance Workspace',
-    category: 'HR & Compliance',
-    notes: 'Coordinate-aware single & multi-PDF monthly attendance parser with 1-click shift turnaround & consecutive night-week auditing, 2h/day & 52h/month OT cap enforcement, undo/redo history, and direct A4 PDF, Excel (.xlsx) & B&W factory print export.',
-    path: '/tools/attendance-automation',
-    pinned: false,
-  },
-  {
   id: 'auto-20',
   menuId: 'cut-n-sew',
   title: 'Trim Booking Studio (Label & Offset ERP)',
@@ -195,6 +188,15 @@ export const INITIAL_AUTOMATIONS = [
   path: '/tools/proster-offset-bandroll',
   pinned: false,
 },
+  {
+    id: 'auto-22',
+    menuId: 'internal-hr',
+    title: 'AttendFlow Pro — Automated HR & Attendance Workspace',
+    category: 'HR & Compliance',
+    notes: 'Coordinate-aware single & multi-PDF monthly attendance parser with 1-click shift turnaround & consecutive night-week auditing, 2h/day & 52h/month OT cap enforcement, undo/redo history, and direct A4 PDF, Excel (.xlsx) & B&W factory print export.',
+    path: '/tools/attendance-automation',
+    pinned: false,
+  },
 ];
 
 export const COLOR_MAP = {
