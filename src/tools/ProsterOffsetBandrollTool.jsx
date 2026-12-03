@@ -692,7 +692,12 @@ export default function ProsterOffsetBandrollTool() {
         colBlock = -1,
         colDest = -1,
         colColor = -1,
-        colOrderQty = -1,
+        colSize = -1,
+        colMMT = -1,
+        colPacking = -1;
+      let colOrderQty = -1,
+        colQty = -1,
+        colCtnStickerQty = -1,
         colBookingQty = -1;
       const sizeCols = [];
       const headerRow = grid[headerRowIdx];
@@ -725,32 +730,59 @@ export default function ProsterOffsetBandrollTool() {
           (h1.includes('destination') || h1 === 'dest' || h1 === 'country' || h1.includes('country name'))
         )
           colDest = c;
+        else if (colPacking === -1 && (h1.includes('packing') || h1.includes('assortment detail')))
+          colPacking = c;
+        else if (colMMT === -1 && (h1 === 'mmt' || h1.includes('measurement') || h1.includes('dimension')))
+          colMMT = c;
         else if (colColor === -1 && (h1 === 'color' || h1.includes('colour') || h1.includes('color name')))
           colColor = c;
+        else if (colSize === -1 && (h1 === 'size' || h1 === 'sizes')) colSize = c;
         else if (colOrderQty === -1 && h1.includes('order qty')) colOrderQty = c;
-        else if (
-          colBookingQty === -1 &&
-          (h1.includes('booking qty') || h1 === 'total' || h1 === 'total qty' || h1 === 'qty')
-        )
+        else if (colBookingQty === -1 && (h1.includes('booking qty') || combined.includes('booking qty')))
           colBookingQty = c;
+        else if (colCtnStickerQty === -1 && (h1.includes('sticker qty') || combined.includes('sticker qty')))
+          colCtnStickerQty = c;
+        else if (
+          colQty === -1 &&
+          (h1 === 'qty' || h1 === 'quantity' || h1 === 'total' || h1 === 'total qty') &&
+          !h1.includes('carton') &&
+          !h1.includes('assortment')
+        )
+          colQty = c;
       }
+
+      const reservedCols = [
+        colStyle,
+        colPO,
+        colBlock,
+        colDest,
+        colColor,
+        colSize,
+        colMMT,
+        colPacking,
+        colOrderQty,
+        colQty,
+        colCtnStickerQty,
+        colBookingQty,
+      ];
 
       const sizeRegex =
         /^(xxs|xs|s|m|l|xl|xxl|xxxl|2xl|3xl|4xl|\d{2,3}(\/\d{2,3})?|(xs|s|m|l|xl)\/(xs|s|m|l|xl))$/i;
-      const hasSubSizes = subHeaderRow.some(
-        (v, idx) =>
-          ![colStyle, colPO, colBlock, colDest, colColor, colOrderQty, colBookingQty].includes(idx) &&
-          sizeRegex.test(String(v || '').trim())
-      );
+      const hasSubSizes =
+        colSize === -1 &&
+        subHeaderRow.some(
+          (v, idx) => !reservedCols.includes(idx) && sizeRegex.test(String(v || '').trim())
+        );
       const dataStartRow = hasSubSizes ? headerRowIdx + 2 : headerRowIdx + 1;
       const sizeHeaderSource = hasSubSizes ? subHeaderRow : headerRow;
 
-      for (let c = 0; c < sizeHeaderSource.length; c++) {
-        if ([colStyle, colPO, colBlock, colDest, colColor, colOrderQty, colBookingQty].includes(c))
-          continue;
-        const label = String(sizeHeaderSource[c] || '').trim();
-        if (sizeRegex.test(label)) {
-          sizeCols.push({ colIdx: c, sizeLabel: label });
+      if (colSize === -1) {
+        for (let c = 0; c < sizeHeaderSource.length; c++) {
+          if (reservedCols.includes(c)) continue;
+          const label = String(sizeHeaderSource[c] || '').trim();
+          if (sizeRegex.test(label)) {
+            sizeCols.push({ colIdx: c, sizeLabel: label });
+          }
         }
       }
 
@@ -765,14 +797,26 @@ export default function ProsterOffsetBandrollTool() {
       let lastPO = headerPO;
       let lastBlock = '';
       let lastDest = '';
+      let lastColor = '';
+      let lastMMT = '';
+      let lastPacking = '';
+
+      const parseNumericCell = (rawCell) => {
+        if (typeof rawCell === 'number') return rawCell;
+        const cleaned = String(rawCell || '').replace(/pcs?/gi, '').replace(/,/g, '').trim();
+        return cleaned === '' ? NaN : Number(cleaned);
+      };
 
       for (let r = dataStartRow; r < grid.length; r++) {
         const row = grid[r];
         const rowJoined = row.map((v) => String(v || '').toLowerCase().trim()).join(' ');
         if (!rowJoined) continue;
+
+        const firstNonEmpty = row.find((v) => v !== null && String(v).trim() !== '');
+        const firstToken = String(firstNonEmpty || '').toLowerCase().replace(/\s+/g, ' ').trim();
         if (
-          /^(grand\s*)?total\b|booking order|delivery\s*date|remarks\s*:/.test(
-            String(row[0] || '').toLowerCase().trim()
+          /^(grand\s*)?total\b|total\s*=|booking order|delivery\s*date|delivery\s*place|remarks\s*:/.test(
+            firstToken
           )
         ) {
           break;
@@ -780,7 +824,8 @@ export default function ProsterOffsetBandrollTool() {
         if (
           rowJoined.includes('sub total') ||
           rowJoined.includes('subtotal') ||
-          rowJoined.includes('grand total')
+          rowJoined.includes('grand total') ||
+          /\btotal\s*=/.test(rowJoined)
         ) {
           continue;
         }
@@ -788,10 +833,6 @@ export default function ProsterOffsetBandrollTool() {
         if (colStyle >= 0 && row[colStyle] !== null && String(row[colStyle]).trim() !== '') {
           lastStyle = String(row[colStyle]).trim();
         }
-        const colorVal = colColor >= 0 ? String(row[colColor] || '').trim() : '';
-        if (!lastStyle && !colorVal) continue;
-        if (colColor >= 0 && !colorVal) continue;
-
         if (colPO >= 0 && row[colPO] !== null && String(row[colPO]).trim() !== '') {
           lastPO = String(row[colPO]).trim();
         }
@@ -801,6 +842,23 @@ export default function ProsterOffsetBandrollTool() {
         if (colDest >= 0 && row[colDest] !== null && String(row[colDest]).trim() !== '') {
           lastDest = String(row[colDest]).trim();
         }
+        if (colMMT >= 0 && row[colMMT] !== null && String(row[colMMT]).trim() !== '') {
+          lastMMT = String(row[colMMT]).trim();
+        }
+        if (colPacking >= 0 && row[colPacking] !== null && String(row[colPacking]).trim() !== '') {
+          lastPacking = String(row[colPacking]).trim();
+        }
+
+        const rawColor = colColor >= 0 && row[colColor] !== null ? String(row[colColor]).trim() : '';
+        if (colSize >= 0) {
+          if (rawColor !== '') lastColor = rawColor;
+        } else {
+          lastColor = rawColor;
+        }
+
+        const activeColor = colSize >= 0 ? lastColor : rawColor;
+        if (!lastStyle && !activeColor) continue;
+        if (colColor >= 0 && !activeColor) continue;
 
         const cleanBlock = lastBlock
           .replace(/^(CB)\s+(\d+)$/i, '$1$2')
@@ -812,20 +870,49 @@ export default function ProsterOffsetBandrollTool() {
             : cleanBlock ||
               (sheetName && /^cb\d+/i.test(sheetName.trim()) ? sheetName.trim() : 'DEFAULT');
 
-        if (sizeCols.length > 0) {
+        if (colSize >= 0) {
+          // Vertical Size-column layout (e.g. Solid CTN Sticker Booking-style-541855.xlsx)
+          const rawSize = row[colSize] !== null ? String(row[colSize]).trim() : '';
+          if (!rawSize) continue;
+          const normalizedSize = rawSize.toUpperCase();
+
+          let qty = NaN;
+          if (colBookingQty >= 0) qty = parseNumericCell(row[colBookingQty]);
+          if ((isNaN(qty) || qty <= 0) && colCtnStickerQty >= 0)
+            qty = parseNumericCell(row[colCtnStickerQty]);
+          if ((isNaN(qty) || qty <= 0) && colQty >= 0) qty = parseNumericCell(row[colQty]);
+
+          if (!isNaN(qty) && qty > 0) {
+            allOutputRows.push(
+              createBlankERPRow({
+                SampleNo: defaultSample,
+                KeyEntry1: lastStyle,
+                KeyEntry2: activeColor,
+                KeyEntry3: lastPO,
+                KeyEntry4: lastMMT || lastPacking,
+                KeyEntry6: normalizedSize,
+                KeyEntry7: normalizedBlock,
+                KeyEntry8: lastDest || 'ALL',
+                KeyEntry9: detectedItem,
+                BreakDownQTY: qty,
+                Base: defaultBase,
+                PriceVal: defaultPrice,
+                PriceUnit: defaultPriceUnit,
+              })
+            );
+          }
+        } else if (sizeCols.length > 0) {
+          // Horizontal Size-matrix layout
           sizeCols.forEach((sc) => {
-            const rawCell = row[sc.colIdx];
-            const qty =
-              typeof rawCell === 'number'
-                ? rawCell
-                : Number(String(rawCell || '').replace(/,/g, '').trim());
+            const qty = parseNumericCell(row[sc.colIdx]);
             if (!isNaN(qty) && qty > 0) {
               allOutputRows.push(
                 createBlankERPRow({
                   SampleNo: defaultSample,
                   KeyEntry1: lastStyle,
-                  KeyEntry2: colorVal,
+                  KeyEntry2: activeColor,
                   KeyEntry3: lastPO,
+                  KeyEntry4: lastMMT || lastPacking,
                   KeyEntry6: sc.sizeLabel,
                   KeyEntry7: normalizedBlock,
                   KeyEntry8: lastDest || 'ALL',
@@ -838,19 +925,22 @@ export default function ProsterOffsetBandrollTool() {
               );
             }
           });
-        } else if (colBookingQty >= 0) {
-          const rawCell = row[colBookingQty];
-          const qty =
-            typeof rawCell === 'number'
-              ? rawCell
-              : Number(String(rawCell || '').replace(/,/g, '').trim());
+        } else {
+          // Single total quantity column layout without size breakdown
+          let qty = NaN;
+          if (colBookingQty >= 0) qty = parseNumericCell(row[colBookingQty]);
+          if ((isNaN(qty) || qty <= 0) && colCtnStickerQty >= 0)
+            qty = parseNumericCell(row[colCtnStickerQty]);
+          if ((isNaN(qty) || qty <= 0) && colQty >= 0) qty = parseNumericCell(row[colQty]);
+
           if (!isNaN(qty) && qty > 0) {
             allOutputRows.push(
               createBlankERPRow({
                 SampleNo: defaultSample,
                 KeyEntry1: lastStyle,
-                KeyEntry2: colorVal,
+                KeyEntry2: activeColor,
                 KeyEntry3: lastPO,
+                KeyEntry4: lastMMT || lastPacking,
                 KeyEntry6: '',
                 KeyEntry7: normalizedBlock,
                 KeyEntry8: lastDest || 'ALL',
@@ -1188,11 +1278,11 @@ ${csvSnapshot}`;
                     </h1>
                     <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-xs font-semibold bg-emerald-500/20 text-emerald-200 border border-emerald-400/30">
                       <span className="w-2 h-2 rounded-full bg-emerald-400"></span>
-                      Skill Active: Offset Format
+                      Skill Active: G-Offset Format
                     </span>
                   </div>
                   <p className="text-xs sm:text-sm text-slate-300 mt-0.5">
-                    Buyer Booking Auto-Detector &rarr; Editable G-Offset ERP Automation
+                    OffsetFlow ERP &bull; Buyer Booking Auto-Detector &rarr; Editable G-Offset ERP Automation
                   </p>
                 </div>
               </div>

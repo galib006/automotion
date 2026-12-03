@@ -10,8 +10,8 @@ export const INITIAL_MENUS = [
   { id: 'kvalito', label: 'Kvalito', path: '/buyer/kvalito', type: 'buyer', color: 'orange', visible: true },
   { id: 'handa', label: 'Handa', path: '/buyer/handa', type: 'buyer', color: 'sky', visible: true },
   { id: 'gmm-offset', label: 'G-M.M Offset', path: '/buyer/gmm-offset', type: 'buyer', color: 'fuchsia', visible: true },
-  { id: 'crosswear', label: 'Crosswear', path: '/buyer/crosswear', type: 'buyer', color: 'lime', visible: true },
-  { id: 'cut-n-sew', label: 'Cut & Sew', path: '/buyer/cut-n-sew', type: 'buyer', color: 'lime', visible: true },
+  { id: 'crosswear', label: 'Crosswear', path: '/buyer/crosswear', type: 'buyer', color: '#CCE0FF', visible: true },
+  { id: 'cut-n-sew', label: 'Cut & Sew', path: '/buyer/cut-n-sew', type: 'buyer', color: '#ffb71c', visible: true },
   { id: 'proster', label: 'Proster', path: '/buyer/proster', type: 'buyer', color: 'lime', visible: true },
   { id: 'internal-hr', label: 'Internal / HR', path: '/buyer/internal-hr', type: 'buyer', color: 'slate', visible: true },
 ];

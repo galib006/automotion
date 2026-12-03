@@ -95,7 +95,7 @@ export default function DashboardHome() {
             </h1>
 
             <p className="text-slate-300 text-sm sm:text-base leading-relaxed">
-              Your centralized buyer &amp; automation workspace. Launch poly stickers, hangtags, offset tools, and buyer trackers from one clean dashboard.
+              Centralized buyer &amp; automation workspace. Launch poly stickers, hangtags, offset tools, and buyer trackers from one clean dashboard.
             </p>
 
             <div className="pt-2">
