@@ -197,6 +197,15 @@ export const INITIAL_AUTOMATIONS = [
     path: '/tools/attendance-automation',
     pinned: false,
   },
+  {
+    id: 'auto-23',
+    menuId: 'proster',
+    title: 'ThreadFlow ERP — Sewing Thread Booking Automation',
+    category: 'Sewing Thread',
+    notes: 'Parses buyer XLSX, CSV, or PDF sewing thread bookings with merged-cell propagation, Color/Body Color KeyEntry2 toggle, bulk SampleNo/Price cards, and 2-sheet ExcelJS export.',
+    path: '/tools/proster-sewing-automator',
+    pinned: false,
+  },
 ];
 
 export const COLOR_MAP = {
