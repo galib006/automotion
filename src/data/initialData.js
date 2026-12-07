@@ -111,9 +111,9 @@ export const INITIAL_AUTOMATIONS = [
   {
     id: 'auto-11',
     menuId: 'interstoff',
-    title: 'Sussan Multi-Measurement Poly → G-Poly',
+    title: 'Sussan Multi-Measurement Poly',
     category: 'Polybag Automation',
-    notes: 'Converts Single, Ratio, and Blister Poly booking sheets into separate G-Poly files with per-measurement Sample No auto-numbering and pricing.',
+    notes: 'Converts Single, Ratio, and Blister Poly booking sheets into separate files with per-measurement Sample No auto-numbering and pricing.',
     path: '/tools/interstoff-sussan-multi-poly',
     pinned: false,
   },
