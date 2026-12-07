@@ -261,13 +261,11 @@ function parseGroup(a, kind) {
 
     const key = `${ial.trim()}|${d}`;
     let q = num(w[cQ]);
-    let extraEligibleQ = 0;
     if (q == null) {
       q =
         kind === 'ratio'
           ? Number(w[cA]) || 0
           : (Number(w[cA]) || 0) / (Number(w[cB]) || 1);
-      extraEligibleQ = q;
     }
 
     if (!g[key]) {
@@ -276,7 +274,6 @@ function parseGroup(a, kind) {
         dept: txt(w[cDept]),
         desc: d,
         q: 0,
-        extraEligibleQ: 0,
         price: null,
         st: [],
         po: [],
@@ -292,7 +289,6 @@ function parseGroup(a, kind) {
 
     if (g[key].price == null && pp != null) g[key].price = pp;
     g[key].q += q;
-    g[key].extraEligibleQ += extraEligibleQ;
   });
 
   return {
@@ -466,7 +462,7 @@ export default function InterstoffSussanMultiPolyTool() {
         d.blocks.forEach((b) => {
           const k = b.ial.trim();
           if (!by[k]) {
-            by[k] = { ial: b.ial, styles: [], sizes: [], x: {}, raw: {} };
+            by[k] = { ial: b.ial, styles: [], sizes: [], base: {}, raw: {} };
             ord.push(k);
           }
           const m = by[k];
@@ -476,9 +472,7 @@ export default function InterstoffSussanMultiPolyTool() {
             if (m.sizes.indexOf(z) < 0) m.sizes.push(z);
             const raw = b.tot[z] || 0;
             m.raw[z] = (m.raw[z] || 0) + raw;
-            m.x[z] =
-              (m.x[z] || 0) +
-              (b.tr[z] != null ? b.tr[z] : raw * (1 + exVal / 100));
+            m.base[z] = (m.base[z] || 0) + (b.tr[z] != null ? b.tr[z] : raw);
           });
         });
 
@@ -493,7 +487,7 @@ export default function InterstoffSussanMultiPolyTool() {
                 size: z,
                 dept: d.dept,
                 desc: `PE Single Poly (${d.meas})`,
-                qty: rnd(m.x[z]),
+                qty: rnd((m.base[z] || 0) * (1 + exVal / 100)),
               })
             );
           });
@@ -507,7 +501,7 @@ export default function InterstoffSussanMultiPolyTool() {
               ial: item.ial,
               dept: item.dept,
               desc: item.desc,
-              qty: rnd(item.q + item.extraEligibleQ * (exVal / 100)),
+              qty: rnd(item.q * (1 + exVal / 100)),
             })
           );
         });
@@ -715,7 +709,7 @@ export default function InterstoffSussanMultiPolyTool() {
             </label>
 
             <label className="block text-xs font-medium text-slate-600">
-              Extra % (if Total empty)
+              Extra % (all quantities)
               <input
                 type="number"
                 step="0.5"
