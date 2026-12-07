@@ -222,7 +222,7 @@ export const INITIAL_AUTOMATIONS = [
   title: 'Booking Statement to Excel',
   category: 'Trims & Offset ERP',
   notes: 'Auto-parses Offset, Sewing Thread, Elastic, and Accessories booking statements (PDF/XLSX/CSV) into the ERP import workbook.',
-  path: '/tools/ma-booking-statement-to-excel',
+  path: '/tools/ma-booking-statement',
   pinned: false,
 }
 ];
