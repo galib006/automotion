@@ -69,6 +69,21 @@ const TYPES = [
   { k: 'blister', t: 'Blister Poly', file: 'G-Blister_Poly', ph: 'POLY004506' },
 ];
 
+function defaultsForDescription(description) {
+  const normalized = txt(description).replace(/\s+/g, ' ').trim().toUpperCase();
+
+  if (/^PE SINGLE POLY \(30 CM X 28 CM X 5 CM\)$/.test(normalized)) {
+    return { sampleNo: 'POLY004723', price: 0.33 };
+  }
+  if (/^PE GARMENT RATIO POLY \(L-48 X W-38\) CM$/.test(normalized)) {
+    return { sampleNo: 'POLY004724', price: 0.42 };
+  }
+  if (/^PE CARTON MASTER BLISTER POLY \(L-30 X W-24 \+ G-5\+5\) INCH$/.test(normalized)) {
+    return { sampleNo: 'POLY004725', price: 1.46 };
+  }
+  return { sampleNo: '', price: null };
+}
+
 /* ---------- PURE PARSING & CALCULATION HELPERS ---------- */
 const txt = (v) => (v == null ? '' : String(v));
 const num = (v) => (typeof v === 'number' ? v : null);
@@ -300,11 +315,11 @@ export default function InterstoffSussanMultiPolyTool() {
   const [isDragging, setIsDragging] = useState(false);
 
   // Configuration controls
-  const [roundMode, setRoundMode] = useState('up');
+  const [roundMode, setRoundMode] = useState('near');
   const [baseUnit, setBaseUnit] = useState('PC');
-  const [extraPct, setExtraPct] = useState(3);
+  const [extraPct, setExtraPct] = useState(0);
   const [joinSep, setJoinSep] = useState(', ');
-  const [poColIdx, setPoColIdx] = useState(11);
+  const [poColIdx, setPoColIdx] = useState(12);
   const [skipZeroSizes, setSkipZeroSizes] = useState(true);
 
   const fileInputRef = useRef(null);
@@ -343,12 +358,15 @@ export default function InterstoffSussanMultiPolyTool() {
 
       const nextGroups = [];
       if (D.single) {
+        const defaults = defaultsForDescription(
+          `PE Single Poly (${D.single.meas})`
+        );
         nextGroups.push({
           id: 'single-0',
           k: 'single',
           label: D.single.meas,
-          sn: '',
-          pr: D.single.price || 0,
+          sn: defaults.sampleNo,
+          pr: defaults.price ?? D.single.price ?? 0,
         });
       }
 
@@ -359,12 +377,13 @@ export default function InterstoffSussanMultiPolyTool() {
         let prev = D[k].price || 0;
         D[k].items.forEach((item) => {
           if (!by[item.desc]) {
+            const defaults = defaultsForDescription(item.desc);
             by[item.desc] = {
               id: `${k}-${n++}`,
               k,
               label: item.desc,
-              sn: '',
-              pr: null,
+              sn: defaults.sampleNo,
+              pr: defaults.price,
               items: [],
             };
             nextGroups.push(by[item.desc]);
@@ -699,7 +718,12 @@ export default function InterstoffSussanMultiPolyTool() {
                 type="number"
                 step="0.5"
                 value={extraPct}
-                onChange={(e) => setExtraPct(e.target.value)}
+                onChange={(e) =>
+                  setExtraPct(e.target.value === '' ? '' : e.target.value)
+                }
+                onBlur={() => {
+                  if (extraPct === '') setExtraPct(0);
+                }}
                 className="mt-1.5 w-full rounded-xl bg-slate-50 border border-slate-200 px-3 py-2 text-xs sm:text-sm font-mono text-slate-900 focus:bg-white focus:outline-none focus:ring-2 focus:ring-indigo-500/30"
               />
             </label>
