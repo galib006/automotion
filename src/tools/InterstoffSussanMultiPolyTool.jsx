@@ -204,7 +204,7 @@ function findCol(h, re) {
   return -1;
 }
 
-function parseGroup(a, kind, extraPct) {
+function parseGroup(a, kind) {
   const T = parseTable(a);
   if (!T) return null;
   const h = T.h;
@@ -261,12 +261,13 @@ function parseGroup(a, kind, extraPct) {
 
     const key = `${ial.trim()}|${d}`;
     let q = num(w[cQ]);
+    let extraEligibleQ = 0;
     if (q == null) {
-      const b =
+      q =
         kind === 'ratio'
           ? Number(w[cA]) || 0
           : (Number(w[cA]) || 0) / (Number(w[cB]) || 1);
-      q = kind === 'ratio' ? b * (1 + extraPct / 100) : b;
+      extraEligibleQ = q;
     }
 
     if (!g[key]) {
@@ -275,6 +276,7 @@ function parseGroup(a, kind, extraPct) {
         dept: txt(w[cDept]),
         desc: d,
         q: 0,
+        extraEligibleQ: 0,
         price: null,
         st: [],
         po: [],
@@ -290,6 +292,7 @@ function parseGroup(a, kind, extraPct) {
 
     if (g[key].price == null && pp != null) g[key].price = pp;
     g[key].q += q;
+    g[key].extraEligibleQ += extraEligibleQ;
   });
 
   return {
@@ -331,7 +334,6 @@ export default function InterstoffSussanMultiPolyTool() {
       const buffer = await file.arrayBuffer();
       const wb = XLSX.read(buffer, { type: 'array' });
       const D = {};
-      const exVal = parseFloat(extraPct) || 0;
 
       const s = sheetArr(wb, /single/i);
       const r = sheetArr(wb, /ratio/i);
@@ -342,11 +344,11 @@ export default function InterstoffSussanMultiPolyTool() {
         if (p.blocks.length) D.single = p;
       }
       if (r) {
-        const p2 = parseGroup(r, 'ratio', exVal);
+        const p2 = parseGroup(r, 'ratio');
         if (p2 && p2.items.length) D.ratio = p2;
       }
       if (b) {
-        const p3 = parseGroup(b, 'blister', exVal);
+        const p3 = parseGroup(b, 'blister');
         if (p3 && p3.items.length) D.blister = p3;
       }
 
@@ -505,7 +507,7 @@ export default function InterstoffSussanMultiPolyTool() {
               ial: item.ial,
               dept: item.dept,
               desc: item.desc,
-              qty: rnd(item.q),
+              qty: rnd(item.q + item.extraEligibleQ * (exVal / 100)),
             })
           );
         });
