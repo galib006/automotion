@@ -12,7 +12,7 @@ export const INITIAL_MENUS = [
   { id: 'gmm-offset', label: 'G-M.M Offset', path: '/buyer/gmm-offset', type: 'buyer', color: 'fuchsia', visible: true },
   { id: 'crosswear', label: 'Crosswear', path: '/buyer/crosswear', type: 'buyer', color: 'bg-orange-800', visible: true },
   { id: 'cut-n-sew', label: 'Cut & Sew', path: '/buyer/cut-n-sew', type: 'buyer', color: 'bg-amber-800', visible: true },
-  { id: 'denim-venture', label: 'Denim Venture', path: '/buyer/denim-venture', type: 'buyer', color: 'bg-zinc-800', visible: true },
+  { id: 'denim', label: 'Denim Venture', path: '/buyer/denim-venture', type: 'buyer', color: 'bg-zinc-800', visible: true },
   { id: 'proster', label: 'Proster', path: '/buyer/proster', type: 'buyer', color: 'lime', visible: true },
   { id: 'internal-hr', label: 'Internal / HR', path: '/buyer/internal-hr', type: 'buyer', color: 'slate', visible: true },
   { id: 'support', label: 'Support', path: '/buyer/support', type: 'buyer', color: 'slate', visible: true },
