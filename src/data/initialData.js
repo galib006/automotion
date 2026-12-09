@@ -10,8 +10,9 @@ export const INITIAL_MENUS = [
   { id: 'kvalito', label: 'Kvalito', path: '/buyer/kvalito', type: 'buyer', color: 'orange', visible: true },
   { id: 'handa', label: 'Handa', path: '/buyer/handa', type: 'buyer', color: 'sky', visible: true },
   { id: 'gmm-offset', label: 'G-M.M Offset', path: '/buyer/gmm-offset', type: 'buyer', color: 'fuchsia', visible: true },
-  { id: 'crosswear', label: 'Crosswear', path: '/buyer/crosswear', type: 'buyer', color: '#CCE0FF', visible: true },
-  { id: 'cut-n-sew', label: 'Cut & Sew', path: '/buyer/cut-n-sew', type: 'buyer', color: '#ffb71c', visible: true },
+  { id: 'crosswear', label: 'Crosswear', path: '/buyer/crosswear', type: 'buyer', color: 'bg-orange-800', visible: true },
+  { id: 'cut-n-sew', label: 'Cut & Sew', path: '/buyer/cut-n-sew', type: 'buyer', color: 'bg-amber-800', visible: true },
+  { id: 'denim-venture', label: 'Denim Venture', path: '/buyer/denim-venture', type: 'buyer', color: 'bg-zinc-800', visible: true },
   { id: 'proster', label: 'Proster', path: '/buyer/proster', type: 'buyer', color: 'lime', visible: true },
   { id: 'internal-hr', label: 'Internal / HR', path: '/buyer/internal-hr', type: 'buyer', color: 'slate', visible: true },
   { id: 'support', label: 'Support', path: '/buyer/support', type: 'buyer', color: 'slate', visible: true },
@@ -223,6 +224,15 @@ export const INITIAL_AUTOMATIONS = [
   category: 'Trims & Offset ERP',
   notes: 'Auto-parses Offset, Sewing Thread, Elastic, and Accessories booking statements (PDF/XLSX/CSV) into the ERP import workbook.',
   path: '/tools/ma-booking-statement',
+  pinned: false,
+},
+{
+  id: 'auto-26',
+  menuId: 'denim',
+  title: "Denim Venture & Fashion Int'l — Poly Booking ERP Formatter",
+  category: 'Poly',
+  notes: 'Auto-detect buyer Excel, PDF, CSV, or raw text and convert into exact 23-column G-Poly.xlsx ERP format with measurement master rules.',
+  path: '/tools/denim-venture-poly-erp',
   pinned: false,
 }
 ];
