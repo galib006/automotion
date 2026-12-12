@@ -105,6 +105,7 @@ const TYPES = [
 
 /* ---------- PURE HELPERS & FULLY DYNAMIC PARSERS ---------- */
 const txt = (v) => (v == null ? '' : String(v));
+const cleanToken = (v) => txt(v).replace(/[\s\u00A0\u200B]+/g, '').trim();
 const dimSignature = (s) => (txt(s).match(/\d+(?:\.\d+)?/g) || []).join('x');
 
 function findPresetByMeasurement(detectedMeas, kind) {
@@ -210,7 +211,8 @@ function priceOf(s) {
 }
 
 /**
- * Evaluates SheetJS cells including formulas like =ROUNDUP(C7*1.03,0) or =ROUNDUP(G3/H3,0)
+ * Evaluates SheetJS cells including formulas (=ROUNDUP, =SUM, cell refs, arithmetic)
+ * and falls back to cell.w when cell.v is missing.
  */
 function sheetToEvaluatedGrid(ws) {
   if (!ws || !ws['!ref']) return [];
@@ -220,7 +222,7 @@ function sheetToEvaluatedGrid(ws) {
   );
 
   const cellVal = (r, c, depth = 0) => {
-    if (depth > 8 || r < 0 || c < 0 || r > range.e.r || c > range.e.c) {
+    if (depth > 10 || r < 0 || c < 0 || r > range.e.r || c > range.e.c) {
       return null;
     }
     const addr = XLSX.utils.encode_cell({ r, c });
@@ -230,13 +232,30 @@ function sheetToEvaluatedGrid(ws) {
 
     if (cell.f) {
       const f = cell.f.replace(/\$/g, '').trim();
+
+      // SUM(A1:B2)
+      const mSum = f.match(/^SUM\(\s*([A-Z]+\d+)\s*:\s*([A-Z]+\d+)\s*\)$/i);
+      if (mSum) {
+        const start = XLSX.utils.decode_cell(mSum[1].toUpperCase());
+        const end = XLSX.utils.decode_cell(mSum[2].toUpperCase());
+        let total = 0;
+        for (let rr = start.r; rr <= end.r; rr++) {
+          for (let cc = start.c; cc <= end.c; cc++) {
+            const v = Number(cellVal(rr, cc, depth + 1));
+            if (Number.isFinite(v)) total += v;
+          }
+        }
+        return total;
+      }
+
+      // ROUNDUP(expr, digits)
       const mRound = f.match(
         /^ROUNDUP\(\s*([A-Z]+\d+)\s*(?:([*/+-])\s*([A-Z]+\d+|\d+(?:\.\d+)?))?\s*,\s*(\d+)\s*\)$/i
       );
       if (mRound) {
         const ref1 = XLSX.utils.decode_cell(mRound[1].toUpperCase());
         const base = Number(cellVal(ref1.r, ref1.c, depth + 1));
-        if (!Number.isFinite(base)) return null;
+        if (!Number.isFinite(base)) return cell.w ?? null;
 
         let val = base;
         if (mRound[2] && mRound[3]) {
@@ -251,7 +270,9 @@ function sheetToEvaluatedGrid(ws) {
                 )
               )
             : Number(rhsRaw);
-          if (!Number.isFinite(rhs) || (op === '/' && rhs === 0)) return null;
+          if (!Number.isFinite(rhs) || (op === '/' && rhs === 0)) {
+            return cell.w ?? null;
+          }
           if (op === '*') val = base * rhs;
           else if (op === '/') val = base / rhs;
           else if (op === '+') val = base + rhs;
@@ -261,8 +282,15 @@ function sheetToEvaluatedGrid(ws) {
         const factor = Math.pow(10, digits);
         return Math.ceil((Math.round(val * 1e9) / 1e9) * factor) / factor;
       }
+
+      // Direct cell reference =C7
+      if (/^[A-Z]+\d+$/i.test(f)) {
+        const ref = XLSX.utils.decode_cell(f.toUpperCase());
+        return cellVal(ref.r, ref.c, depth + 1);
+      }
     }
-    return cell.v ?? null;
+
+    return cell.v ?? cell.w ?? null;
   };
 
   for (let r = 0; r <= range.e.r; r++) {
@@ -276,6 +304,18 @@ function sheetToEvaluatedGrid(ws) {
 function sheetArr(wb, re) {
   const n = wb.SheetNames.find((x) => re.test(x.trim()));
   return n ? sheetToEvaluatedGrid(wb.Sheets[n]) : null;
+}
+
+/**
+ * Checks whether a header token represents a garment size (3XS, 2XS, XXS, XS, S, M, L, XL, XXL, 2XL, 3XL, 4XL, 5XL, OS, FREE, 8, 10Y, etc.)
+ */
+function isGarmentSizeHeader(rawHeader) {
+  const h = cleanToken(rawHeader).toUpperCase();
+  if (!h) return false;
+  if (/^(TOTAL|QTY|STYLE|IAL|SIZE|PANTONE|COLOR|COLOUR|REMARKS|MEASUREMENT)/i.test(h)) {
+    return false;
+  }
+  return /^(?:\d*X{0,5}S|M|\d*X{0,5}L|OS|ONE\s*SIZE|FREE|\d{1,2}Y?)$/.test(h);
 }
 
 /**
@@ -325,19 +365,20 @@ function parseSingle(a) {
     const col0Low = col0.toLowerCase();
     const col1Low = col1.toLowerCase();
 
+    // Detect header row starting with Style (or Size/Pantone fallback if Style row is absent)
     if (col0Low === 'style') {
       sizes = [];
       measCol = -1;
       lastStyle = '';
       for (let j = 2; j < row.length; j++) {
-        const h = txt(row[j]).trim();
-        if (/total/i.test(h)) break;
-        if (/measurement/i.test(h)) {
+        const rawCell = txt(row[j]).trim();
+        if (/total/i.test(rawCell)) break;
+        if (/measurement/i.test(rawCell)) {
           measCol = j;
           continue;
         }
-        if (/^((?:\d+|x{0,5})s|m|(?:\d+|x{0,5})l|\d{1,2}y?)$/i.test(h)) {
-          sizes.push({ c: j, n: h.toUpperCase() });
+        if (isGarmentSizeHeader(rawCell)) {
+          sizes.push({ c: j, n: cleanToken(rawCell).toUpperCase() });
         }
       }
       continue;
@@ -362,7 +403,12 @@ function parseSingle(a) {
 
       const tot = {};
       sizes.forEach((s) => {
-        tot[s.n] = Number(row[s.c]) || 0;
+        const rawVal = row[s.c];
+        const numVal =
+          typeof rawVal === 'number'
+            ? rawVal
+            : parseFloat(txt(rawVal).replace(/,/g, '')) || 0;
+        tot[s.n] = numVal;
       });
 
       blocks.push({
@@ -695,6 +741,9 @@ export default function InterstoffSussanMultiPolyTool() {
         };
       });
 
+      const detectedSizesInfo = D.single?.blocks?.[0]?.sizes?.length
+        ? ` · Sizes: ${D.single.blocks[0].sizes.join(', ')}`
+        : '';
       const uniqueIalCount = Object.keys(formattedIalEdits).length;
       const info = TYPES.map((T) => {
         const n = nextGroups.filter((g) => g.k === T.k).length;
@@ -709,7 +758,7 @@ export default function InterstoffSussanMultiPolyTool() {
       setFileName(file.name);
       setStatusMsg({
         type: 'ok',
-        text: `Loaded: ${file.name} — ${uniqueIalCount} Unique IALs · ${info}`,
+        text: `Loaded: ${file.name} — ${uniqueIalCount} Unique IALs · ${info}${detectedSizesInfo}`,
       });
     } catch (err) {
       setParsedData(null);
