@@ -336,7 +336,6 @@ function parseSingle(a) {
           measCol = j;
           continue;
         }
-        // Supports 3XS, 2XS, XXS, XS, S, M, L, XL, XXL, 2XL, 3XL, 4XL, 5XL, and numeric sizes
         if (/^((?:\d+|x{0,5})s|m|(?:\d+|x{0,5})l|\d{1,2}y?)$/i.test(h)) {
           sizes.push({ c: j, n: h.toUpperCase() });
         }
@@ -554,6 +553,10 @@ export default function InterstoffSussanMultiPolyTool() {
   const [poColIdx, setPoColIdx] = useState(12);
   const [skipZeroSizes, setSkipZeroSizes] = useState(true);
 
+  // Optional Column Inclusion Toggles (Default Unchecked)
+  const [includeStyleNo, setIncludeStyleNo] = useState(false);
+  const [includePoNo, setIncludePoNo] = useState(false);
+
   const fileInputRef = useRef(null);
 
   /* ---------- FILE INGESTION ---------- */
@@ -589,7 +592,6 @@ export default function InterstoffSussanMultiPolyTool() {
 
       const nextGroups = [];
 
-      // Group Single Poly dynamically by detected measurement & auto-fill Sample No + Price if matched
       if (D.single) {
         const byMeas = {};
         let n = 0;
@@ -616,7 +618,6 @@ export default function InterstoffSussanMultiPolyTool() {
         });
       }
 
-      // Group Ratio & Blister dynamically by detected measurement & auto-fill Sample No + Price if matched
       ['ratio', 'blister'].forEach((k) => {
         if (!D[k]) return;
         const by = {};
@@ -651,7 +652,6 @@ export default function InterstoffSussanMultiPolyTool() {
         });
       });
 
-      // Build initial editable Unique IAL map
       const initialIals = {};
       const ensureIal = (ial, style, dept) => {
         const clean = txt(ial).trim();
@@ -738,15 +738,21 @@ export default function InterstoffSussanMultiPolyTool() {
     const makeRow = (sn, pr, o) => {
       const ialClean = txt(o.ial).trim();
       const edit = ialEdits[ialClean] || {};
-      const finalStyle =
-        edit.styles !== undefined ? edit.styles : o.style == null ? '' : o.style;
+      const finalStyle = includeStyleNo
+        ? edit.styles !== undefined
+          ? edit.styles
+          : o.style == null
+            ? ''
+            : o.style
+        : '';
+      const finalPo = includePoNo && o.po ? o.po : '';
       const finalDept = edit.dept !== undefined ? edit.dept : o.dept || '';
       const autoTpo = edit.tpo || '';
 
       const r = new Array(23).fill('');
       r[9] = sn || '';
-      r[10] = finalStyle;
-      if (o.po) r[pc] = o.po;
+      r[10] = finalStyle; // Col K: KeyEntry1 (Style No — blank when unchecked)
+      if (finalPo) r[pc] = finalPo; // Col L/M/R: PO No. — blank when unchecked
       r[13] = autoTpo; // Col N: Auto TPO
       r[14] = ialClean; // Col O: IAL No.
       r[15] = o.size || '';
@@ -830,6 +836,8 @@ export default function InterstoffSussanMultiPolyTool() {
     joinSep,
     poColIdx,
     skipZeroSizes,
+    includeStyleNo,
+    includePoNo,
   ]);
 
   /* ---------- UNIQUE IAL SUMMARY AGGREGATION ---------- */
@@ -858,7 +866,7 @@ export default function InterstoffSussanMultiPolyTool() {
           map.set(ial, {
             ial,
             tpo: txt(r[13]),
-            styles: txt(r[10]),
+            styles: ialEdits[ial]?.styles ?? txt(r[10]),
             dept: txt(r[16]),
             singleQty: 0,
             ratioQty: 0,
@@ -1367,7 +1375,8 @@ export default function InterstoffSussanMultiPolyTool() {
               <select
                 value={poColIdx}
                 onChange={(e) => setPoColIdx(Number(e.target.value))}
-                className="mt-1.5 w-full rounded-xl bg-slate-50 border border-slate-200 px-3 py-2 text-xs sm:text-sm text-slate-900 focus:bg-white focus:outline-none focus:ring-2 focus:ring-indigo-500/30"
+                disabled={!includePoNo}
+                className="mt-1.5 w-full rounded-xl bg-slate-50 border border-slate-200 px-3 py-2 text-xs sm:text-sm text-slate-900 disabled:opacity-50 focus:bg-white focus:outline-none focus:ring-2 focus:ring-indigo-500/30"
               >
                 <option value={11}>KeyEntry2 (L)</option>
                 <option value={12}>KeyEntry3 (M)</option>
@@ -1376,7 +1385,37 @@ export default function InterstoffSussanMultiPolyTool() {
             </label>
           </div>
 
-          <div className="pt-1">
+          <div className="pt-2 flex flex-wrap gap-6">
+            <label className="inline-flex items-start gap-2 text-xs sm:text-sm text-slate-700 cursor-pointer select-none">
+              <input
+                type="checkbox"
+                checked={includeStyleNo}
+                onChange={(e) => setIncludeStyleNo(e.target.checked)}
+                className="rounded accent-indigo-600 mt-0.5"
+              />
+              <span>
+                <span className="font-medium text-slate-900">Include Style No (KeyEntry1)</span>
+                <span className="block text-xs text-slate-500">
+                  Unchecked leaves Style column blank
+                </span>
+              </span>
+            </label>
+
+            <label className="inline-flex items-start gap-2 text-xs sm:text-sm text-slate-700 cursor-pointer select-none">
+              <input
+                type="checkbox"
+                checked={includePoNo}
+                onChange={(e) => setIncludePoNo(e.target.checked)}
+                className="rounded accent-indigo-600 mt-0.5"
+              />
+              <span>
+                <span className="font-medium text-slate-900">Include PO No.</span>
+                <span className="block text-xs text-slate-500">
+                  Unchecked leaves PO column blank
+                </span>
+              </span>
+            </label>
+
             <label className="inline-flex items-start gap-2 text-xs sm:text-sm text-slate-700 cursor-pointer select-none">
               <input
                 type="checkbox"
@@ -1566,10 +1605,10 @@ export default function InterstoffSussanMultiPolyTool() {
                                   {r[13] || '—'}
                                 </td>
                                 <td className="py-2 px-3 font-mono text-slate-800 whitespace-nowrap">
-                                  {r[10]}
+                                  {r[10] || '—'}
                                 </td>
                                 <td className="py-2 px-3 font-mono text-slate-800 whitespace-nowrap">
-                                  {isSingle ? r[15] : r[Number(poColIdx)]}
+                                  {(isSingle ? r[15] : r[Number(poColIdx)]) || '—'}
                                 </td>
                                 <td className="py-2 px-3 font-mono font-medium text-slate-900 whitespace-nowrap">
                                   {String(r[14] || '').trim()}
