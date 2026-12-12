@@ -10,7 +10,43 @@ import {
   CheckCircle2,
   AlertTriangle,
   SlidersHorizontal,
+  Hash,
+  Copy,
+  Check,
+  Search,
+  Layers,
 } from 'lucide-react';
+
+/* ============================================================================
+   1. CENTRALIZED POLY PRESETS CONFIG
+   Edit description, measurement, sampleNo, and price here.
+   ============================================================================ */
+export const POLY_PRESETS = [
+  {
+    key: 'single_30x28x5',
+    type: 'single',
+    description: 'PE SINGLE POLY (30 CM X 28 CM X 5 CM)',
+    measurement: '30 CM X 28 CM X 5 CM',
+    sampleNo: 'POLY004723',
+    price: 0.33,
+  },
+  {
+    key: 'ratio_48x38',
+    type: 'ratio',
+    description: 'PE GARMENT RATIO POLY (L-48 X W-38) CM',
+    measurement: 'L-48 X W-38 CM',
+    sampleNo: 'POLY004724',
+    price: 0.42,
+  },
+  {
+    key: 'blister_30x24_g5_5',
+    type: 'blister',
+    description: 'PE CARTON MASTER BLISTER POLY (L-30 X W-24 + G-5+5) INCH',
+    measurement: 'L-30 X W-24 + G-5+5 INCH',
+    sampleNo: 'POLY004725',
+    price: 1.46,
+  },
+];
 
 /* ---------- CONSTANTS ---------- */
 const H1 = [
@@ -64,44 +100,117 @@ const H2 = [
 ];
 
 const TYPES = [
-  { k: 'single', t: 'Single Poly', file: 'G-Single_Poly', ph: 'POLY004632' },
-  { k: 'ratio', t: 'Ratio Poly', file: 'G-Ratio_Poly', ph: 'POLY004505' },
-  { k: 'blister', t: 'Blister Poly', file: 'G-Blister_Poly', ph: 'POLY004506' },
+  { k: 'single', t: 'Single Poly', slug: 'Single_Poly', ph: 'POLY004723' },
+  { k: 'ratio', t: 'Ratio Poly', slug: 'Ratio_Poly', ph: 'POLY004724' },
+  { k: 'blister', t: 'Blister Poly', slug: 'Blister_Poly', ph: 'POLY004725' },
 ];
 
-function defaultsForDescription(description) {
-  const normalized = txt(description).replace(/\s+/g, ' ').trim().toUpperCase();
-
-  if (/^PE SINGLE POLY \(30 CM X 28 CM X 5 CM\)$/.test(normalized)) {
-    return { sampleNo: 'POLY004723', price: 0.33 };
-  }
-  if (/^PE GARMENT RATIO POLY \(L-48 X W-38\) CM$/.test(normalized)) {
-    return { sampleNo: 'POLY004724', price: 0.42 };
-  }
-  if (/^PE CARTON MASTER BLISTER POLY \(L-30 X W-24 \+ G-5\+5\) INCH$/.test(normalized)) {
-    return { sampleNo: 'POLY004725', price: 1.46 };
-  }
-  return { sampleNo: '', price: null };
-}
-
-/* ---------- PURE PARSING & CALCULATION HELPERS ---------- */
+/* ---------- PURE HELPERS & FORMULA EVALUATOR ---------- */
 const txt = (v) => (v == null ? '' : String(v));
-const num = (v) => (typeof v === 'number' ? v : null);
+const normKey = (s) => txt(s).replace(/\s+/g, ' ').trim().toUpperCase();
+const extractNums = (s) => (txt(s).match(/\d+(?:\.\d+)?/g) || []).join('x');
 
-function sheetArr(wb, re) {
-  const n = wb.SheetNames.filter((x) => re.test(x))[0];
-  return n
-    ? XLSX.utils.sheet_to_json(wb.Sheets[n], {
-        header: 1,
-        raw: true,
-        defval: null,
-      })
-    : null;
+function matchPreset(description, measurement = '', type = '') {
+  const nDesc = normKey(description);
+  const nMeas = normKey(measurement);
+  const nums = extractNums(description || measurement);
+
+  // 1. Exact description or measurement match
+  const exact = POLY_PRESETS.find(
+    (p) =>
+      (!type || p.type === type) &&
+      (normKey(p.description) === nDesc ||
+        (nMeas && normKey(p.measurement) === nMeas))
+  );
+  if (exact) return exact;
+
+  // 2. Dimension signature match (e.g., "48x38" or "30x28x5")
+  if (nums) {
+    const byDim = POLY_PRESETS.find(
+      (p) =>
+        (!type || p.type === type) &&
+        extractNums(p.measurement || p.description) === nums
+    );
+    if (byDim) return byDim;
+  }
+
+  return null;
 }
 
 function priceOf(s) {
   const p = txt(s).match(/\$\s*([\d.]+)\s*\/\s*dz/i);
   return p ? parseFloat(p[1]) : null;
+}
+
+/**
+ * Reads SheetJS worksheet into 2D array while safely evaluating basic Excel formulas
+ * like =ROUNDUP(C7*1.03,0) or =ROUNDUP(G3/H3,0) when cached formula results are missing.
+ */
+function sheetToEvaluatedGrid(ws) {
+  if (!ws || !ws['!ref']) return [];
+  const range = XLSX.utils.decode_range(ws['!ref']);
+  const grid = Array.from({ length: range.e.r + 1 }, () =>
+    Array(range.e.c + 1).fill(null)
+  );
+
+  const cellVal = (r, c, depth = 0) => {
+    if (depth > 8 || r < 0 || c < 0 || r > range.e.r || c > range.e.c) {
+      return null;
+    }
+    const addr = XLSX.utils.encode_cell({ r, c });
+    const cell = ws[addr];
+    if (!cell) return null;
+    if (typeof cell.v === 'number' || typeof cell.v === 'string') return cell.v;
+
+    if (cell.f) {
+      const f = cell.f.replace(/\$/g, '').trim();
+      // Match ROUNDUP(A1 * 1.03, 0) or ROUNDUP(A1 / B1, 0) or ROUNDUP(A1, 0)
+      const mRound = f.match(
+        /^ROUNDUP\(\s*([A-Z]+\d+)\s*(?:([*/+-])\s*([A-Z]+\d+|\d+(?:\.\d+)?))?\s*,\s*(\d+)\s*\)$/i
+      );
+      if (mRound) {
+        const ref1 = XLSX.utils.decode_cell(mRound[1].toUpperCase());
+        const base = Number(cellVal(ref1.r, ref1.c, depth + 1));
+        if (!Number.isFinite(base)) return null;
+
+        let val = base;
+        if (mRound[2] && mRound[3]) {
+          const op = mRound[2];
+          const rhsRaw = mRound[3].toUpperCase();
+          const rhs = /^[A-Z]+\d+$/.test(rhsRaw)
+            ? Number(
+                cellVal(
+                  XLSX.utils.decode_cell(rhsRaw).r,
+                  XLSX.utils.decode_cell(rhsRaw).c,
+                  depth + 1
+                )
+              )
+            : Number(rhsRaw);
+          if (!Number.isFinite(rhs) || (op === '/' && rhs === 0)) return null;
+          if (op === '*') val = base * rhs;
+          else if (op === '/') val = base / rhs;
+          else if (op === '+') val = base + rhs;
+          else if (op === '-') val = base - rhs;
+        }
+        const digits = parseInt(mRound[4], 10) || 0;
+        const factor = Math.pow(10, digits);
+        return Math.ceil(Math.round(val * 1e9) / 1e9 * factor) / factor;
+      }
+    }
+    return cell.v ?? null;
+  };
+
+  for (let r = 0; r <= range.e.r; r++) {
+    for (let c = 0; c <= range.e.c; c++) {
+      grid[r][c] = cellVal(r, c);
+    }
+  }
+  return grid;
+}
+
+function sheetArr(wb, re) {
+  const n = wb.SheetNames.find((x) => re.test(x.trim()));
+  return n ? sheetToEvaluatedGrid(wb.Sheets[n]) : null;
 }
 
 function parseSingle(a) {
@@ -144,24 +253,31 @@ function parseSingle(a) {
 
     for (let r = i + 1; r < a.length; r++) {
       const row = a[r];
-      if (txt(row[1]).trim().toLowerCase() === 'total') {
+      const col0 = txt(row[0]).trim().toLowerCase();
+      const col1 = txt(row[1]).trim().toLowerCase();
+
+      if (col0.startsWith('grand total') || col0 === 'style') break;
+
+      // Matches "Total" or "Total (+3%)"
+      if (col1.startsWith('total')) {
         sizes.forEach((s) => {
-          const v = num(row[s.c]);
+          const v = typeof row[s.c] === 'number' ? row[s.c] : null;
           if (v != null) tr[s.n] = v;
         });
         break;
       }
-      if (txt(row[0]).trim().toLowerCase() === 'style') break;
-      if (row[0] == null) continue;
-      if (style == null) {
-        style = row[0];
-        ial = txt(row[1]);
+
+      if (row[0] == null && !col1) continue;
+      if (style == null && row[0] != null) {
+        style = txt(row[0]).trim();
+        ial = txt(row[1]).trim();
       }
       sizes.forEach((s) => {
         tot[s.n] += Number(row[s.c]) || 0;
       });
     }
-    if (style != null) {
+
+    if (style != null && ial) {
       blocks.push({
         style,
         ial,
@@ -172,7 +288,21 @@ function parseSingle(a) {
     }
   }
 
-  return { dept, meas, price, blocks };
+  const preset = matchPreset(`PE Single Poly (${meas})`, meas, 'single');
+  const desc = preset
+    ? preset.description
+    : meas
+    ? `PE SINGLE POLY (${meas.toUpperCase()})`
+    : 'PE SINGLE POLY';
+
+  return {
+    dept,
+    meas,
+    desc,
+    price: preset?.price ?? price,
+    sampleNo: preset?.sampleNo ?? '',
+    blocks,
+  };
 }
 
 function parseTable(a) {
@@ -190,7 +320,7 @@ function parseTable(a) {
   const data = [];
   for (let r = hi + 1; r < a.length; r++) {
     const w = a[r];
-    if (txt(w[0]).trim().toLowerCase() === 'total') break;
+    if (txt(w[0]).trim().toLowerCase().startsWith('total')) break;
     if (w[0] == null && w[3] == null) continue;
     data.push(w);
   }
@@ -219,7 +349,7 @@ function parseGroup(a, kind) {
   let cA;
   let cB;
   if (kind === 'ratio') {
-    cQ = findCol(h, /qtys/);
+    cQ = findCol(h, /qtys|ratio poly/);
     cA = findCol(h, /^ratio?n?$/);
   } else {
     cQ = findCol(h, /blister/);
@@ -228,50 +358,73 @@ function parseGroup(a, kind) {
   }
 
   let price = null;
-  let desc = '';
-  const g = {};
-  const order = [];
+  let headerDesc = '';
 
   if (kind === 'blister') {
     const m = txt(T.raw[cQ]).match(
       /(\d+)\s*["”]?\s*x\s*(\d+)[\s\S]*?G-?\s*([\d+]+)/i
     );
-    desc = m
-      ? `PE CARTON MASTER BLISTER POLY (L-${m[1]} X W-${m[2]} + G-${m[3]}) inch`
+    const rawDesc = m
+      ? `PE CARTON MASTER BLISTER POLY (L-${m[1]} X W-${m[2]} + G-${m[3]}) INCH`
       : 'PE CARTON MASTER BLISTER POLY';
+    const preset = matchPreset(rawDesc, '', 'blister');
+    headerDesc = preset ? preset.description : rawDesc;
+  } else if (kind === 'ratio' && cQ >= 0) {
+    // Handle header like "GARMENT RATIO POLY\n48 CM X 38 CM"
+    const mHdr = txt(T.raw[cQ]).match(
+      /(?:L\s*-?\s*)?(\d+)\s*CM\s*X\s*(?:W\s*-?\s*)?(\d+)\s*CM/i
+    );
+    if (mHdr) {
+      const rawDesc = `PE GARMENT RATIO POLY (L-${mHdr[1]} X W-${mHdr[2]}) CM`;
+      const preset = matchPreset(rawDesc, `${mHdr[1]} CM X ${mHdr[2]} CM`, 'ratio');
+      headerDesc = preset ? preset.description : rawDesc;
+    }
   }
+
+  const g = {};
+  const order = [];
 
   T.data.forEach((w) => {
     const pp = cPr >= 0 ? priceOf(w[cPr]) : null;
     if (price == null) price = pp;
-    const ial = txt(w[cIal]);
-    if (!ial.trim()) return;
+    const ial = txt(w[cIal]).trim();
+    if (!ial) return;
 
     let d = '';
     if (kind === 'ratio') {
-      const ms = txt(w[cM]).match(
-        /L\s*-?\s*(\d+)\s*CM\s*X\s*W\s*-?\s*(\d+)/i
-      );
-      d = ms
-        ? `PE GARMENT RATIO POLY (L-${ms[1]} X W-${ms[2]}) cm`
-        : `PE GARMENT RATIO POLY (${txt(w[cM]).trim()})`;
+      const cellMeas = cM >= 0 ? txt(w[cM]).trim() : '';
+      if (cellMeas) {
+        const ms = cellMeas.match(
+          /(?:L\s*-?\s*)?(\d+)\s*CM\s*X\s*(?:W\s*-?\s*)?(\d+)/i
+        );
+        const rawDesc = ms
+          ? `PE GARMENT RATIO POLY (L-${ms[1]} X W-${ms[2]}) CM`
+          : `PE GARMENT RATIO POLY (${cellMeas.toUpperCase()})`;
+        const preset = matchPreset(rawDesc, cellMeas, 'ratio');
+        d = preset ? preset.description : rawDesc;
+      } else {
+        d = headerDesc || 'PE GARMENT RATIO POLY';
+      }
     } else {
-      d = desc;
+      d = headerDesc;
     }
 
-    const key = `${ial.trim()}|${d}`;
-    let q = num(w[cQ]);
+    const key = `${ial}|${d}`;
+    let q = cQ >= 0 && typeof w[cQ] === 'number' ? w[cQ] : null;
     if (q == null) {
-      q =
-        kind === 'ratio'
-          ? Number(w[cA]) || 0
-          : (Number(w[cA]) || 0) / (Number(w[cB]) || 1);
+      if (kind === 'ratio') {
+        q = Math.ceil((Number(w[cA]) || 0) * 1.03);
+      } else {
+        const gmt = Number(w[cA]) || 0;
+        const perPoly = Number(w[cB]) || 1;
+        q = Math.ceil(gmt / perPoly);
+      }
     }
 
     if (!g[key]) {
       g[key] = {
         ial,
-        dept: txt(w[cDept]),
+        dept: txt(w[cDept]).trim(),
         desc: d,
         q: 0,
         price: null,
@@ -281,8 +434,8 @@ function parseGroup(a, kind) {
       order.push(key);
     }
 
-    const sv = cS >= 0 ? txt(w[cS]).match(/\d{4,}/) : null;
-    if (sv && g[key].st.indexOf(sv[0]) < 0) g[key].st.push(sv[0]);
+    const sv = cS >= 0 ? txt(w[cS]).trim() : '';
+    if (sv && g[key].st.indexOf(sv) < 0) g[key].st.push(sv);
 
     const pv = cP >= 0 && w[cP] != null ? txt(w[cP]).trim() : '';
     if (pv && g[key].po.indexOf(pv) < 0) g[key].po.push(pv);
@@ -313,13 +466,22 @@ export default function InterstoffSussanMultiPolyTool() {
   const [statusMsg, setStatusMsg] = useState({ type: '', text: '' });
   const [isDragging, setIsDragging] = useState(false);
 
+  // Top Global Controls: File Name Prefix & TPO
+  const [filePrefix, setFilePrefix] = useState('G-');
+  const [tpoNumber, setTpoNumber] = useState('');
+
+  // IAL Summary Filter & Copy State
+  const [ialSearch, setIalSearch] = useState('');
+  const [copiedIals, setCopiedIals] = useState(false);
+
   // Configuration controls
-  const [roundMode, setRoundMode] = useState('near');
+  const [roundMode, setRoundMode] = useState('up');
   const [baseUnit, setBaseUnit] = useState('PC');
   const [extraPct, setExtraPct] = useState(0);
   const [joinSep, setJoinSep] = useState(', ');
   const [poColIdx, setPoColIdx] = useState(12);
   const [skipZeroSizes, setSkipZeroSizes] = useState(true);
+  const [useBuyerSinglePlus3, setUseBuyerSinglePlus3] = useState(true);
 
   const fileInputRef = useRef(null);
 
@@ -356,15 +518,14 @@ export default function InterstoffSussanMultiPolyTool() {
 
       const nextGroups = [];
       if (D.single) {
-        const defaults = defaultsForDescription(
-          `PE Single Poly (${D.single.meas})`
-        );
+        const preset = matchPreset(D.single.desc, D.single.meas, 'single');
         nextGroups.push({
           id: 'single-0',
           k: 'single',
-          label: D.single.meas,
-          sn: defaults.sampleNo,
-          pr: defaults.price ?? D.single.price ?? 0,
+          label: D.single.meas || 'Single Poly',
+          desc: preset?.description || D.single.desc,
+          sn: preset?.sampleNo || D.single.sampleNo || '',
+          pr: preset?.price ?? D.single.price ?? 0,
         });
       }
 
@@ -375,13 +536,14 @@ export default function InterstoffSussanMultiPolyTool() {
         let prev = D[k].price || 0;
         D[k].items.forEach((item) => {
           if (!by[item.desc]) {
-            const defaults = defaultsForDescription(item.desc);
+            const preset = matchPreset(item.desc, '', k);
             by[item.desc] = {
               id: `${k}-${n++}`,
               k,
               label: item.desc,
-              sn: defaults.sampleNo,
-              pr: defaults.price,
+              desc: preset?.description || item.desc,
+              sn: preset?.sampleNo || '',
+              pr: preset?.price ?? null,
               items: [],
             };
             nextGroups.push(by[item.desc]);
@@ -429,6 +591,7 @@ export default function InterstoffSussanMultiPolyTool() {
     const exVal = parseFloat(extraPct) || 0;
     const bs = baseUnit || 'PC';
     const pc = Number(poColIdx);
+    const cleanTpo = tpoNumber.trim();
 
     const rnd = (x) => {
       const clean = Math.round(x * 1e6) / 1e6;
@@ -437,6 +600,7 @@ export default function InterstoffSussanMultiPolyTool() {
 
     const makeRow = (sn, pr, o) => {
       const r = new Array(23).fill('');
+      r[7] = cleanTpo; // CustomerReferenceNo (TPO)
       r[9] = sn;
       r[10] = o.style == null ? '' : o.style;
       if (o.po) r[pc] = o.po;
@@ -471,8 +635,10 @@ export default function InterstoffSussanMultiPolyTool() {
           b.sizes.forEach((z) => {
             if (m.sizes.indexOf(z) < 0) m.sizes.push(z);
             const raw = b.tot[z] || 0;
+            const buyerRowQty =
+              useBuyerSinglePlus3 && b.tr[z] != null ? b.tr[z] : raw;
             m.raw[z] = (m.raw[z] || 0) + raw;
-            m.base[z] = (m.base[z] || 0) + (b.tr[z] != null ? b.tr[z] : raw);
+            m.base[z] = (m.base[z] || 0) + buyerRowQty;
           });
         });
 
@@ -486,7 +652,7 @@ export default function InterstoffSussanMultiPolyTool() {
                 ial: m.ial,
                 size: z,
                 dept: d.dept,
-                desc: `PE Single Poly (${d.meas})`,
+                desc: g.desc,
                 qty: rnd((m.base[z] || 0) * (1 + exVal / 100)),
               })
             );
@@ -500,7 +666,7 @@ export default function InterstoffSussanMultiPolyTool() {
               po: item.po.join(joinSep),
               ial: item.ial,
               dept: item.dept,
-              desc: item.desc,
+              desc: g.desc,
               qty: rnd(item.q * (1 + exVal / 100)),
             })
           );
@@ -519,12 +685,105 @@ export default function InterstoffSussanMultiPolyTool() {
     joinSep,
     poColIdx,
     skipZeroSizes,
+    useBuyerSinglePlus3,
+    tpoNumber,
   ]);
+
+  /* ---------- UNIQUE IAL SUMMARY AGGREGATION ---------- */
+  const ialSummary = useMemo(() => {
+    const map = new Map();
+
+    computedGroups.forEach((g) => {
+      g.rows.forEach((r) => {
+        const ial = txt(r[14]).trim();
+        if (!ial) return;
+        if (!map.has(ial)) {
+          map.set(ial, {
+            ial,
+            styles: new Set(),
+            dept: txt(r[16]).trim(),
+            singleQty: 0,
+            ratioQty: 0,
+            blisterQty: 0,
+            totalQty: 0,
+            rowCount: 0,
+          });
+        }
+        const entry = map.get(ial);
+        txt(r[10])
+          .split(joinSep)
+          .map((s) => s.trim())
+          .filter(Boolean)
+          .forEach((st) => entry.styles.add(st));
+
+        const qty = Number(r[19]) || 0;
+        if (g.k === 'single') entry.singleQty += qty;
+        else if (g.k === 'ratio') entry.ratioQty += qty;
+        else if (g.k === 'blister') entry.blisterQty += qty;
+
+        entry.totalQty += qty;
+        entry.rowCount += 1;
+      });
+    });
+
+    const list = Array.from(map.values()).map((item) => ({
+      ...item,
+      stylesStr: Array.from(item.styles).join(', '),
+    }));
+
+    const totals = list.reduce(
+      (acc, item) => ({
+        single: acc.single + item.singleQty,
+        ratio: acc.ratio + item.ratioQty,
+        blister: acc.blister + item.blisterQty,
+        grand: acc.grand + item.totalQty,
+        rows: acc.rows + item.rowCount,
+      }),
+      { single: 0, ratio: 0, blister: 0, grand: 0, rows: 0 }
+    );
+
+    return { list, totals };
+  }, [computedGroups, joinSep]);
+
+  const filteredIals = useMemo(() => {
+    const q = ialSearch.trim().toLowerCase();
+    if (!q) return ialSummary.list;
+    return ialSummary.list.filter(
+      (item) =>
+        item.ial.toLowerCase().includes(q) ||
+        item.stylesStr.toLowerCase().includes(q)
+    );
+  }, [ialSummary.list, ialSearch]);
+
+  const handleCopyAllIals = () => {
+    if (!ialSummary.list.length) return;
+    const text = ialSummary.list.map((i) => i.ial).join('\n');
+    navigator.clipboard.writeText(text);
+    setCopiedIals(true);
+    setTimeout(() => setCopiedIals(false), 2000);
+  };
 
   /* ---------- GROUP MUTATIONS ---------- */
   const updateGroupField = (id, field, val) => {
     setGroups((prev) =>
       prev.map((g) => (g.id === id ? { ...g, [field]: val } : g))
+    );
+  };
+
+  const applyPresetToGroup = (id, presetKey) => {
+    const preset = POLY_PRESETS.find((p) => p.key === presetKey);
+    if (!preset) return;
+    setGroups((prev) =>
+      prev.map((g) =>
+        g.id === id
+          ? {
+              ...g,
+              desc: preset.description,
+              sn: preset.sampleNo,
+              pr: preset.price,
+            }
+          : g
+      )
     );
   };
 
@@ -544,8 +803,15 @@ export default function InterstoffSussanMultiPolyTool() {
     );
   };
 
-  /* ---------- XLSX EXPORT ---------- */
-  const exportRowsToExcel = (rows, outName) => {
+  /* ---------- XLSX EXPORT WITH PREFIX ---------- */
+  const formatOutputFilename = (baseSlug) => {
+    const cleanPrefix = filePrefix.trim();
+    const cleanTpo = tpoNumber.trim();
+    const tpoSuffix = cleanTpo ? `_${cleanTpo}` : '';
+    return `${cleanPrefix}${baseSlug}${tpoSuffix}`;
+  };
+
+  const exportRowsToExcel = (rows, baseSlug) => {
     if (!rows || !rows.length) return;
 
     const wb = XLSX.utils.book_new();
@@ -561,14 +827,15 @@ export default function InterstoffSussanMultiPolyTool() {
 
     s1['!rows'] = [{}, { hpt: 19.5 }];
     s1['!cols'] = [
-      31, 20, 38, 10, 14, 20, 23, 4, 9, 16, 10, 12, 7, 15, 22, 15, 14, 7, 55,
-      9, 5, 7, 8,
+      31, 20, 38, 10, 14, 20, 23, 18, 9, 16, 12, 12, 14, 15, 24, 10, 16, 7, 55,
+      11, 6, 8, 8,
     ].map((w) => ({ wch: w }));
 
     XLSX.utils.book_append_sheet(wb, s1, 'Sheet1');
     XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet([H2]), 'Sheet2');
 
-    XLSX.writeFile(wb, `${outName}.xlsx`, { cellStyles: true });
+    const finalName = formatOutputFilename(baseSlug);
+    XLSX.writeFile(wb, `${finalName}.xlsx`, { cellStyles: true });
   };
 
   return (
@@ -591,23 +858,83 @@ export default function InterstoffSussanMultiPolyTool() {
                 </div>
                 <div>
                   <h1 className="text-xl sm:text-2xl font-bold tracking-tight">
-                    Sussan Multi-Measurement Poly &rarr; G-Poly
+                    Sussan Multi-Measurement Poly → G-Poly
                   </h1>
                   <p className="text-xs sm:text-sm text-slate-300">
-                    Single, Ratio &amp; Blister Poly Converter &middot; Separate Sample No &amp; Price per Measurement
+                    Single, Ratio & Blister Poly Converter · Unique IAL Summary · Preset Config
                   </p>
                 </div>
               </div>
             </div>
 
-            <button
-              type="button"
-              onClick={() => fileInputRef.current?.click()}
-              className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl text-xs sm:text-sm font-semibold bg-indigo-600 hover:bg-indigo-700 text-white shadow-sm transition cursor-pointer"
-            >
-              <Upload className="w-4 h-4" />
-              {fileName ? 'Replace Booking (.xlsx)' : 'Upload Booking (.xlsx)'}
-            </button>
+            <div className="flex flex-wrap items-center gap-2.5">
+              {computedGroups.length > 0 && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    const allRows = computedGroups.flatMap((g) => g.rows);
+                    exportRowsToExcel(allRows, 'All_Poly_Combined');
+                  }}
+                  className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl text-xs sm:text-sm font-semibold bg-emerald-600 hover:bg-emerald-500 text-white shadow-sm transition cursor-pointer"
+                >
+                  <Download className="w-4 h-4" />
+                  Export All Combined ({ialSummary.totals.rows} rows)
+                </button>
+              )}
+
+              <button
+                type="button"
+                onClick={() => fileInputRef.current?.click()}
+                className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl text-xs sm:text-sm font-semibold bg-indigo-600 hover:bg-indigo-700 text-white shadow-sm transition cursor-pointer"
+              >
+                <Upload className="w-4 h-4" />
+                {fileName ? 'Replace Booking (.xlsx)' : 'Upload Booking (.xlsx)'}
+              </button>
+            </div>
+          </div>
+
+          {/* TOP QUICK BAR: FILE NAME PREFIX & TPO INPUT */}
+          <div className="mt-6 pt-5 border-t border-white/10 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+            <label className="block text-xs font-medium text-indigo-200">
+              File Name Prefix (applies to all downloads)
+              <input
+                type="text"
+                value={filePrefix}
+                placeholder="e.g. G- or MAY27-"
+                onChange={(e) => setFilePrefix(e.target.value)}
+                className="mt-1.5 w-full rounded-xl bg-white/10 border border-white/20 px-3.5 py-2 text-xs sm:text-sm font-mono text-white placeholder-slate-400 focus:bg-white/15 focus:outline-none focus:ring-2 focus:ring-indigo-400"
+              />
+              <span className="block text-[11px] text-slate-400 mt-1 font-mono">
+                Preview: {formatOutputFilename('Single_Poly')}.xlsx
+              </span>
+            </label>
+
+            <label className="block text-xs font-medium text-indigo-200">
+              TPO / Customer Reference No
+              <input
+                type="text"
+                value={tpoNumber}
+                placeholder="Enter TPO (fills CustomerReferenceNo)"
+                onChange={(e) => setTpoNumber(e.target.value)}
+                className="mt-1.5 w-full rounded-xl bg-white/10 border border-white/20 px-3.5 py-2 text-xs sm:text-sm font-mono text-white placeholder-slate-400 focus:bg-white/15 focus:outline-none focus:ring-2 focus:ring-indigo-400"
+              />
+              <span className="block text-[11px] text-slate-400 mt-1">
+                Written to Column H (CustomerReferenceNo) on every row
+              </span>
+            </label>
+
+            <div className="rounded-xl bg-white/5 border border-white/10 p-3.5 flex flex-col justify-center">
+              <div className="text-[11px] uppercase tracking-wider text-indigo-300 font-semibold">
+                Loaded Preset Defaults
+              </div>
+              <div className="text-xs text-slate-300 mt-1 space-y-0.5 font-mono">
+                {POLY_PRESETS.map((p) => (
+                  <div key={p.key} className="truncate">
+                    {p.sampleNo}: ${p.price} — {p.measurement}
+                  </div>
+                ))}
+              </div>
+            </div>
           </div>
         </div>
 
@@ -643,7 +970,7 @@ export default function InterstoffSussanMultiPolyTool() {
               setIsDragging(false);
               if (e.dataTransfer?.files?.[0]) handleFile(e.dataTransfer.files[0]);
             }}
-            className={`rounded-2xl border-2 border-dashed p-8 text-center transition cursor-pointer ${
+            className={`rounded-2xl border-2 border-dashed p-7 text-center transition cursor-pointer ${
               isDragging
                 ? 'border-indigo-500 bg-indigo-50/50'
                 : 'border-slate-300 hover:border-indigo-500 hover:bg-slate-50/60'
@@ -656,7 +983,7 @@ export default function InterstoffSussanMultiPolyTool() {
               Click or drop the buyer <span className="font-mono">.xlsx</span> booking file here
             </p>
             <p className="text-xs text-slate-500 mt-1">
-              Reads Single, Ratio, and Blister sheets locally in your browser — nothing is uploaded
+              Evaluates Excel ROUNDUP formulas & reads Single, Ratio, and Blister sheets locally
             </p>
           </div>
 
@@ -678,11 +1005,159 @@ export default function InterstoffSussanMultiPolyTool() {
           )}
         </section>
 
+        {/* TOP UNIQUE IAL SUMMARY SECTION */}
+        {ialSummary.list.length > 0 && (
+          <section className="bg-white rounded-2xl border border-slate-200/90 p-5 sm:p-6 shadow-xs space-y-5">
+            <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200/80 pb-4">
+              <div className="flex items-center gap-2.5">
+                <div className="w-9 h-9 rounded-xl bg-indigo-50 text-indigo-600 flex items-center justify-center">
+                  <Hash className="w-4 h-4" />
+                </div>
+                <div>
+                  <h2 className="text-base sm:text-lg font-bold text-slate-900">
+                    Unique IAL Summary
+                  </h2>
+                  <p className="text-xs text-slate-500">
+                    Consolidated piece counts per IAL across all active poly sheets
+                  </p>
+                </div>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2.5">
+                <div className="relative">
+                  <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                  <input
+                    type="text"
+                    value={ialSearch}
+                    onChange={(e) => setIalSearch(e.target.value)}
+                    placeholder="Filter IAL or Style..."
+                    className="pl-8 pr-3 py-1.5 rounded-xl bg-slate-50 border border-slate-200 text-xs text-slate-900 focus:bg-white focus:outline-none focus:ring-2 focus:ring-indigo-500/30"
+                  />
+                </div>
+
+                <button
+                  type="button"
+                  onClick={handleCopyAllIals}
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-semibold bg-indigo-50 text-indigo-700 border border-indigo-200 hover:bg-indigo-100 transition cursor-pointer"
+                >
+                  {copiedIals ? (
+                    <>
+                      <Check className="w-3.5 h-3.5 text-emerald-600" />
+                      Copied {ialSummary.list.length} IALs
+                    </>
+                  ) : (
+                    <>
+                      <Copy className="w-3.5 h-3.5" />
+                      Copy Unique IALs ({ialSummary.list.length})
+                    </>
+                  )}
+                </button>
+              </div>
+            </div>
+
+            {/* KPI STAT CARDS */}
+            <div className="grid grid-cols-2 sm:grid-cols-5 gap-3">
+              <div className="rounded-xl bg-indigo-50/70 border border-indigo-100 p-3.5">
+                <div className="text-[11px] font-semibold uppercase tracking-wider text-indigo-600">
+                  Unique IALs
+                </div>
+                <div className="text-xl font-bold font-mono text-slate-900 mt-1">
+                  {ialSummary.list.length}
+                </div>
+              </div>
+
+              <div className="rounded-xl bg-slate-50 border border-slate-200/80 p-3.5">
+                <div className="text-[11px] font-semibold uppercase tracking-wider text-slate-500">
+                  Single Poly Pcs
+                </div>
+                <div className="text-xl font-bold font-mono text-slate-900 mt-1">
+                  {ialSummary.totals.single.toLocaleString()}
+                </div>
+              </div>
+
+              <div className="rounded-xl bg-slate-50 border border-slate-200/80 p-3.5">
+                <div className="text-[11px] font-semibold uppercase tracking-wider text-slate-500">
+                  Ratio Poly Pcs
+                </div>
+                <div className="text-xl font-bold font-mono text-slate-900 mt-1">
+                  {ialSummary.totals.ratio.toLocaleString()}
+                </div>
+              </div>
+
+              <div className="rounded-xl bg-slate-50 border border-slate-200/80 p-3.5">
+                <div className="text-[11px] font-semibold uppercase tracking-wider text-slate-500">
+                  Blister Poly Pcs
+                </div>
+                <div className="text-xl font-bold font-mono text-slate-900 mt-1">
+                  {ialSummary.totals.blister.toLocaleString()}
+                </div>
+              </div>
+
+              <div className="rounded-xl bg-emerald-50/70 border border-emerald-200/80 p-3.5 col-span-2 sm:col-span-1">
+                <div className="text-[11px] font-semibold uppercase tracking-wider text-emerald-700">
+                  Grand Total Pcs
+                </div>
+                <div className="text-xl font-bold font-mono text-emerald-900 mt-1">
+                  {ialSummary.totals.grand.toLocaleString()}
+                </div>
+              </div>
+            </div>
+
+            {/* UNIQUE IAL BREAKDOWN TABLE */}
+            <div className="overflow-x-auto max-h-72 rounded-xl border border-slate-200/80">
+              <table className="w-full border-collapse text-left text-xs">
+                <thead>
+                  <tr className="sticky top-0 z-10 bg-slate-50 border-b border-slate-200/80 text-[11px] font-semibold uppercase tracking-wider text-slate-500">
+                    <th className="py-2.5 px-3">#</th>
+                    <th className="py-2.5 px-3">Unique IAL</th>
+                    <th className="py-2.5 px-3">Style(s)</th>
+                    <th className="py-2.5 px-3">Dept</th>
+                    <th className="py-2.5 px-3 text-right">Single</th>
+                    <th className="py-2.5 px-3 text-right">Ratio</th>
+                    <th className="py-2.5 px-3 text-right">Blister</th>
+                    <th className="py-2.5 px-3 text-right">Total Pcs</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100">
+                  {filteredIals.map((item, idx) => (
+                    <tr key={item.ial} className="hover:bg-slate-50/80">
+                      <td className="py-2 px-3 font-mono text-slate-400">
+                        {idx + 1}
+                      </td>
+                      <td className="py-2 px-3 font-mono font-semibold text-indigo-950 whitespace-nowrap">
+                        {item.ial}
+                      </td>
+                      <td className="py-2 px-3 font-mono text-slate-700 whitespace-nowrap">
+                        {item.stylesStr}
+                      </td>
+                      <td className="py-2 px-3 text-slate-600 whitespace-nowrap">
+                        {item.dept}
+                      </td>
+                      <td className="py-2 px-3 font-mono text-right text-slate-700">
+                        {item.singleQty ? item.singleQty.toLocaleString() : '—'}
+                      </td>
+                      <td className="py-2 px-3 font-mono text-right text-slate-700">
+                        {item.ratioQty ? item.ratioQty.toLocaleString() : '—'}
+                      </td>
+                      <td className="py-2 px-3 font-mono text-right text-slate-700">
+                        {item.blisterQty ? item.blisterQty.toLocaleString() : '—'}
+                      </td>
+                      <td className="py-2 px-3 font-mono font-bold text-right text-slate-900">
+                        {item.totalQty.toLocaleString()}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </section>
+        )}
+
         {/* SETTINGS PANEL */}
         <section className="bg-white rounded-2xl border border-slate-200/90 p-5 sm:p-6 shadow-xs space-y-4">
           <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-slate-500">
             <SlidersHorizontal className="w-3.5 h-3.5 text-indigo-600" />
-            Conversion &amp; Output Rules
+            Conversion & Output Rules
           </div>
 
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-4">
@@ -709,7 +1184,7 @@ export default function InterstoffSussanMultiPolyTool() {
             </label>
 
             <label className="block text-xs font-medium text-slate-600">
-              Extra % (all quantities)
+              Extra % (on top of parsed qty)
               <input
                 type="number"
                 step="0.5"
@@ -749,15 +1224,27 @@ export default function InterstoffSussanMultiPolyTool() {
             </label>
           </div>
 
-          <label className="inline-flex items-center gap-2 text-xs sm:text-sm text-slate-700 cursor-pointer select-none pt-1">
-            <input
-              type="checkbox"
-              checked={skipZeroSizes}
-              onChange={(e) => setSkipZeroSizes(e.target.checked)}
-              className="rounded accent-indigo-600"
-            />
-            <span>Single Poly: skip sizes with 0 quantity</span>
-          </label>
+          <div className="flex flex-wrap items-center gap-6 pt-1">
+            <label className="inline-flex items-center gap-2 text-xs sm:text-sm text-slate-700 cursor-pointer select-none">
+              <input
+                type="checkbox"
+                checked={useBuyerSinglePlus3}
+                onChange={(e) => setUseBuyerSinglePlus3(e.target.checked)}
+                className="rounded accent-indigo-600"
+              />
+              <span>Single Poly: use buyer's Total (+3%) row when present</span>
+            </label>
+
+            <label className="inline-flex items-center gap-2 text-xs sm:text-sm text-slate-700 cursor-pointer select-none">
+              <input
+                type="checkbox"
+                checked={skipZeroSizes}
+                onChange={(e) => setSkipZeroSizes(e.target.checked)}
+                className="rounded accent-indigo-600"
+              />
+              <span>Single Poly: skip sizes with 0 quantity</span>
+            </label>
+          </div>
         </section>
 
         {/* OUTPUT SECTIONS BY POLY TYPE */}
@@ -772,7 +1259,8 @@ export default function InterstoffSussanMultiPolyTool() {
               className="bg-white rounded-2xl border border-slate-200/90 p-5 sm:p-6 shadow-xs space-y-5"
             >
               <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200/80 pb-4">
-                <div>
+                <div className="flex items-center gap-2">
+                  <Layers className="w-4 h-4 text-indigo-600" />
                   <h2 className="text-base sm:text-lg font-bold text-slate-900">
                     {T.t}
                     {isMulti && (
@@ -797,12 +1285,12 @@ export default function InterstoffSussanMultiPolyTool() {
                       type="button"
                       onClick={() => {
                         const allRows = kindGroups.flatMap((g) => g.rows);
-                        exportRowsToExcel(allRows, `${T.file}-all`);
+                        exportRowsToExcel(allRows, `${T.slug}-all`);
                       }}
                       className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-semibold bg-slate-900 hover:bg-indigo-600 text-white shadow-2xs transition cursor-pointer"
                     >
                       <Download className="w-3.5 h-3.5" />
-                      Download all {kindGroups.length} in one file
+                      Download all {kindGroups.length} ({formatOutputFilename(`${T.slug}-all`)}.xlsx)
                     </button>
                   </div>
                 )}
@@ -811,33 +1299,66 @@ export default function InterstoffSussanMultiPolyTool() {
               <div className="divide-y divide-slate-200/80 space-y-6">
                 {kindGroups.map((g, ix) => {
                   const isSingle = g.k === 'single';
+                  const outBaseSlug = `${T.slug}${g.sn ? `-${g.sn}` : ''}`;
                   return (
                     <div
                       key={g.id}
                       className={ix > 0 ? 'pt-6 space-y-4' : 'space-y-4'}
                     >
                       <div className="flex flex-wrap items-center justify-between gap-3">
-                        <h3 className="text-sm font-bold text-slate-900">
-                          {isMulti ? `${ix + 1}. ` : ''}
-                          {g.label}
-                        </h3>
+                        <div>
+                          <h3 className="text-sm font-bold text-slate-900">
+                            {isMulti ? `${ix + 1}. ` : ''}
+                            {g.desc}
+                          </h3>
+                          <p className="text-[11px] text-slate-500 font-mono">
+                            Detected measurement: {g.label}
+                          </p>
+                        </div>
 
-                        <button
-                          type="button"
-                          onClick={() =>
-                            exportRowsToExcel(
-                              g.rows,
-                              `${T.file}${g.sn ? `-${g.sn}` : ''}`
-                            )
-                          }
-                          className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-semibold bg-emerald-600 hover:bg-emerald-700 text-white shadow-2xs transition cursor-pointer"
-                        >
-                          <Download className="w-3.5 h-3.5" />
-                          Download this one
-                        </button>
+                        <div className="flex flex-wrap items-center gap-2">
+                          <select
+                            aria-label="Apply preset"
+                            value=""
+                            onChange={(e) => {
+                              if (e.target.value) {
+                                applyPresetToGroup(g.id, e.target.value);
+                              }
+                            }}
+                            className="rounded-xl bg-slate-50 border border-slate-200 px-3 py-2 text-xs font-medium text-slate-700 focus:outline-none focus:ring-2 focus:ring-indigo-500/30"
+                          >
+                            <option value="">Apply Preset...</option>
+                            {POLY_PRESETS.map((p) => (
+                              <option key={p.key} value={p.key}>
+                                {p.sampleNo} — {p.measurement} (${p.price})
+                              </option>
+                            ))}
+                          </select>
+
+                          <button
+                            type="button"
+                            onClick={() => exportRowsToExcel(g.rows, outBaseSlug)}
+                            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-semibold bg-emerald-600 hover:bg-emerald-700 text-white shadow-2xs transition cursor-pointer"
+                          >
+                            <Download className="w-3.5 h-3.5" />
+                            Download {formatOutputFilename(outBaseSlug)}.xlsx
+                          </button>
+                        </div>
                       </div>
 
-                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                      <div className="grid grid-cols-1 sm:grid-cols-4 gap-4">
+                        <label className="block text-xs font-medium text-slate-600 sm:col-span-2">
+                          Description (KeyEntry9)
+                          <input
+                            type="text"
+                            value={g.desc}
+                            onChange={(e) =>
+                              updateGroupField(g.id, 'desc', e.target.value)
+                            }
+                            className="mt-1.5 w-full rounded-xl bg-slate-50 border border-slate-200 px-3 py-2 text-xs sm:text-sm font-mono text-slate-900 focus:bg-white focus:outline-none focus:ring-2 focus:ring-indigo-500/30"
+                          />
+                        </label>
+
                         <label className="block text-xs font-medium text-slate-600">
                           Sample No
                           <input
@@ -881,6 +1402,11 @@ export default function InterstoffSussanMultiPolyTool() {
                         <span className="font-semibold text-emerald-700">
                           {g.rows.length} rows, {g.totalQty.toLocaleString()} pcs.
                         </span>
+                        {tpoNumber.trim() && (
+                          <span className="font-mono text-indigo-700 bg-indigo-50 border border-indigo-200 px-2 py-0.5 rounded-full">
+                            TPO: {tpoNumber.trim()}
+                          </span>
+                        )}
                         {!g.sn && (
                           <span className="font-semibold text-amber-700 bg-amber-50 border border-amber-200 px-2 py-0.5 rounded-full">
                             Sample No is empty
@@ -892,6 +1418,7 @@ export default function InterstoffSussanMultiPolyTool() {
                         <table className="w-full border-collapse text-left text-xs">
                           <thead>
                             <tr className="sticky top-0 z-10 bg-slate-50/95 border-b border-slate-200/80 text-[11px] font-semibold uppercase tracking-wider text-slate-500">
+                              <th className="py-2.5 px-3">TPO</th>
                               <th className="py-2.5 px-3">Style</th>
                               <th className="py-2.5 px-3">
                                 {isSingle ? 'Size' : 'PO'}
@@ -909,6 +1436,9 @@ export default function InterstoffSussanMultiPolyTool() {
                                 key={rIdx}
                                 className="hover:bg-slate-50/70 transition-colors"
                               >
+                                <td className="py-2 px-3 font-mono text-slate-500 whitespace-nowrap">
+                                  {r[7] || '—'}
+                                </td>
                                 <td className="py-2 px-3 font-mono text-slate-800 whitespace-nowrap">
                                   {r[10]}
                                 </td>
