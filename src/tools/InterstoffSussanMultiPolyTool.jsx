@@ -212,7 +212,6 @@ function priceOf(s) {
 
 /**
  * Evaluates SheetJS cells including formulas (=ROUNDUP, =SUM, cell refs, arithmetic)
- * and falls back to cell.w when cell.v is missing.
  */
 function sheetToEvaluatedGrid(ws) {
   if (!ws || !ws['!ref']) return [];
@@ -319,7 +318,9 @@ function isGarmentSizeHeader(rawHeader) {
 }
 
 /**
- * Dynamically parses ALL Style + IAL rows and ALL size columns (including 3XS, 2XS, 2XL, 3XL, etc.)
+ * Dynamically parses ALL Style + IAL rows and ALL size columns (3XS..XXL)
+ * Reads quantities from the "Total (+3%)" row directly below each IAL row (e.g. 108, 135, 242, 482...)
+ * with fallback to the IAL row itself if no "Total" sub-row exists.
  */
 function parseSingle(a) {
   let dept = '';
@@ -358,6 +359,14 @@ function parseSingle(a) {
   let measCol = -1;
   let lastStyle = '';
 
+  const numAt = (row, col) => {
+    if (!row) return 0;
+    const rawVal = row[col];
+    return typeof rawVal === 'number'
+      ? rawVal
+      : parseFloat(txt(rawVal).replace(/,/g, '')) || 0;
+  };
+
   for (let i = 0; i < a.length; i++) {
     const row = a[i];
     const col0 = txt(row[0]).trim();
@@ -365,7 +374,6 @@ function parseSingle(a) {
     const col0Low = col0.toLowerCase();
     const col1Low = col1.toLowerCase();
 
-    // Detect header row starting with Style (or Size/Pantone fallback if Style row is absent)
     if (col0Low === 'style') {
       sizes = [];
       measCol = -1;
@@ -401,14 +409,17 @@ function parseSingle(a) {
           ? txt(row[measCol]).replace(/\s+/g, ' ').trim()
           : defaultMeas;
 
+      // Check the row immediately below for "Total (+3%)" (e.g., 108, 135, 242, 482...)
+      const nextRow = a[i + 1];
+      const nextCol0Low = txt(nextRow?.[0]).trim().toLowerCase();
+      const nextCol1Low = txt(nextRow?.[1]).trim().toLowerCase();
+      const hasTotalSubRow =
+        nextRow && !nextCol0Low && /^total/i.test(nextCol1Low);
+      const qtySourceRow = hasTotalSubRow ? nextRow : row;
+
       const tot = {};
       sizes.forEach((s) => {
-        const rawVal = row[s.c];
-        const numVal =
-          typeof rawVal === 'number'
-            ? rawVal
-            : parseFloat(txt(rawVal).replace(/,/g, '')) || 0;
-        tot[s.n] = numVal;
+        tot[s.n] = numAt(qtySourceRow, s.c);
       });
 
       blocks.push({
@@ -418,6 +429,8 @@ function parseSingle(a) {
         sizes: sizes.map((s) => s.n),
         tot,
       });
+
+      if (hasTotalSubRow) i++; // Advance past the consumed Total (+3%) row
     }
   }
 
@@ -1153,7 +1166,7 @@ export default function InterstoffSussanMultiPolyTool() {
               Click or drop the buyer <span className="font-mono">.xlsx</span> booking file here
             </p>
             <p className="text-xs text-slate-500 mt-1">
-              Dynamically reads all IALs, sizes (including 3XS), & measurements from Single, Ratio, and Blister sheets
+              Reads Total (+3%) size quantities (including 3XS) & measurements from Single, Ratio, and Blister sheets
             </p>
           </div>
 
