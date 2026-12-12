@@ -51,19 +51,19 @@ const SETTING_LABELS = [
 const GROUP_META = {
   poly: {
     name: 'Poly',
-    filePrefix: 'G-Poly_',
+    baseSlug: 'Poly_',
     placeholder: 'POLY004705',
     badgeClass: 'bg-indigo-50 text-indigo-700 border-indigo-200',
   },
   tag: {
     name: 'Tag pin',
-    filePrefix: 'G-TagPin_',
+    baseSlug: 'TagPin_',
     placeholder: 'OFF002857',
     badgeClass: 'bg-amber-50 text-amber-700 border-amber-200',
   },
   gum: {
     name: 'Gum tape',
-    filePrefix: 'G-GumTape_',
+    baseSlug: 'GumTape_',
     placeholder: 'GT000400',
     badgeClass: 'bg-emerald-50 text-emerald-700 border-emerald-200',
   },
@@ -445,23 +445,11 @@ function parseWorkbook(wb) {
 // 3. MAIN REACT COMPONENT
 // =========================================================================
 export default function AngelPolyTagpinGumtapeTool() {
-  const [settings, setSettings] = useState(() => {
-    try {
-      const saved = JSON.parse(localStorage.getItem('gpoly-set') || 'null');
-      return saved ? { ...DEFAULT_SETTINGS, ...saved } : { ...DEFAULT_SETTINGS };
-    } catch {
-      return { ...DEFAULT_SETTINGS };
-    }
-  });
-
-  const [polySamples, setPolySamples] = useState(() => {
-    try {
-      const saved = JSON.parse(localStorage.getItem('gpoly-default-samples') || 'null');
-      return Array.isArray(saved) && saved.length ? saved : DEFAULT_SAMPLES.map((s) => ({ ...s }));
-    } catch {
-      return DEFAULT_SAMPLES.map((s) => ({ ...s }));
-    }
-  });
+  const [settings, setSettings] = useState(() => ({ ...DEFAULT_SETTINGS }));
+  const [polySamples, setPolySamples] = useState(() =>
+    DEFAULT_SAMPLES.map((s) => ({ ...s }))
+  );
+  const [filePrefix, setFilePrefix] = useState('G');
 
   const [rows, setRows] = useState([]);
   const [starts, setStarts] = useState({ poly: '', tag: '', gum: '' });
@@ -530,24 +518,7 @@ export default function AngelPolyTagpinGumtapeTool() {
       }
     }
 
-    const groupsFound = [];
-    added.forEach((r) => {
-      const k = getRowGroup(r);
-      if (!groupsFound.includes(k)) groupsFound.push(k);
-    });
-
     const nextStarts = { poly: '', tag: '', gum: '' };
-    groupsFound.forEach((k) => {
-      if (k === 'poly') {
-        nextStarts.poly = '';
-        return;
-      }
-      try {
-        const saved = localStorage.getItem(`gpoly-next-${k}`) || '';
-        nextStarts[k] = saved;
-      } catch {}
-    });
-
     const numberedRows = applySampleNumbering(added, nextStarts, polySamples);
     setStarts(nextStarts);
     setRows(numberedRows);
@@ -565,20 +536,11 @@ export default function AngelPolyTagpinGumtapeTool() {
   const handleSettingChange = (key, rawVal) => {
     const parsed = parseFloat(rawVal);
     const nextVal = Number.isFinite(parsed) ? parsed : DEFAULT_SETTINGS[key];
-    setSettings((prev) => {
-      const updated = { ...prev, [key]: nextVal };
-      try {
-        localStorage.setItem('gpoly-set', JSON.stringify(updated));
-      } catch {}
-      return updated;
-    });
+    setSettings((prev) => ({ ...prev, [key]: nextVal }));
   };
 
   const handleResetSettings = () => {
     setSettings({ ...DEFAULT_SETTINGS });
-    try {
-      localStorage.setItem('gpoly-set', JSON.stringify(DEFAULT_SETTINGS));
-    } catch {}
   };
 
   const handleDefaultPolySampleChange = (kind, value) => {
@@ -587,9 +549,6 @@ export default function AngelPolyTagpinGumtapeTool() {
       item.kind === kind ? { ...item, sampleNo: trimmed } : item
     );
     setPolySamples(updatedSamples);
-    try {
-      localStorage.setItem('gpoly-default-samples', JSON.stringify(updatedSamples));
-    } catch {}
 
     const updatedStarts = { ...starts, poly: '' };
     setStarts(updatedStarts);
@@ -599,9 +558,6 @@ export default function AngelPolyTagpinGumtapeTool() {
   const handleResetDefaultSamples = () => {
     const resetList = DEFAULT_SAMPLES.map((s) => ({ ...s }));
     setPolySamples(resetList);
-    try {
-      localStorage.setItem('gpoly-default-samples', JSON.stringify(resetList));
-    } catch {}
 
     const updatedStarts = { ...starts, poly: '' };
     setStarts(updatedStarts);
@@ -659,6 +615,12 @@ export default function AngelPolyTagpinGumtapeTool() {
     });
   };
 
+  const buildFilePrefixSlug = (groupKey) => {
+    const cleanPrefix = filePrefix.trim().replace(/[\\/:*?"<>|]/g, '');
+    const base = GROUP_META[groupKey].baseSlug;
+    return cleanPrefix ? `${cleanPrefix}-${base}` : base;
+  };
+
   const handleDownloadGroup = (groupKey) => {
     const sub = rows.filter((r) => getRowGroup(r) === groupKey);
     if (!sub.length) return;
@@ -691,20 +653,12 @@ export default function AngelPolyTagpinGumtapeTool() {
     sub.forEach((r) => {
       if (r.style && !styles.includes(r.style)) styles.push(r.style);
     });
-    const fileName = `${GROUP_META[groupKey].filePrefix}${styles[0] || 'order'}${
+    const fileName = `${buildFilePrefixSlug(groupKey)}${styles[0] || 'order'}${
       styles.length > 1 ? `_plus${styles.length - 1}` : ''
     }.xlsx`;
 
     try {
       XLSX.writeFile(wb, fileName);
-      if (groupKey !== 'poly') {
-        const lastSample = sub[sub.length - 1]?.sample;
-        if (lastSample) {
-          try {
-            localStorage.setItem(`gpoly-next-${groupKey}`, nextSampleNo(lastSample, 1));
-          } catch {}
-        }
-      }
       setStatus({
         text: `${GROUP_META[groupKey].name} file (${fileName}) downloaded.`,
         type: 'success',
@@ -985,20 +939,33 @@ export default function AngelPolyTagpinGumtapeTool() {
                 </button>
               </div>
 
-              <div className="flex flex-wrap items-center gap-2">
+              <div className="flex flex-wrap items-end gap-2.5">
+                <label className="flex flex-col gap-1 text-xs font-medium text-slate-600">
+                  <span>File prefix</span>
+                  <input
+                    type="text"
+                    value={filePrefix}
+                    placeholder="G"
+                    onChange={(e) => setFilePrefix(e.target.value)}
+                    className="w-24 px-3 py-1.5 rounded-xl font-mono text-xs bg-slate-50 border border-slate-200 focus:bg-white focus:outline-none focus:ring-2 focus:ring-cyan-500/30"
+                  />
+                </label>
+
                 {activeGroups.map((gKey) => {
                   const meta = GROUP_META[gKey];
                   const count = rows.filter((r) => getRowGroup(r) === gKey).length;
+                  const previewSlug = buildFilePrefixSlug(gKey);
                   return (
                     <button
                       key={gKey}
                       type="button"
                       onClick={() => handleDownloadGroup(gKey)}
+                      title={`Download as ${previewSlug}...xlsx`}
                       className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-semibold bg-cyan-700 hover:bg-cyan-800 text-white shadow-xs transition cursor-pointer"
                     >
                       <FileSpreadsheet className="w-3.5 h-3.5" />
                       <span>
-                        Download {meta.name} file ({count})
+                        Download {previewSlug.replace(/_$/, '')} ({count})
                       </span>
                       <Download className="w-3.5 h-3.5 opacity-80" />
                     </button>
