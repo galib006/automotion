@@ -17,6 +17,35 @@ import {
   Layers,
 } from 'lucide-react';
 
+/* ============================================================================
+   EDITABLE MEASUREMENT -> SAMPLE NO & PRICE MAPPING OBJECT
+   Parser detects measurements dynamically from any buyer file, then looks up
+   matching dimensions here to auto-fill Sample No, Price, and Description.
+   ============================================================================ */
+export const MEASUREMENT_PRESETS = [
+  {
+    type: 'single',
+    measurement: '30 CM X 28 CM X 5 CM',
+    description: 'PE SINGLE POLY (30 CM X 28 CM X 5 CM)',
+    sampleNo: 'POLY004723',
+    price: 0.33,
+  },
+  {
+    type: 'ratio',
+    measurement: 'L-48 X W-38 CM',
+    description: 'PE GARMENT RATIO POLY (L-48 X W-38) CM',
+    sampleNo: 'POLY004724',
+    price: 0.42,
+  },
+  {
+    type: 'blister',
+    measurement: 'L-30 X W-24 + G-5+5 INCH',
+    description: 'PE CARTON MASTER BLISTER POLY (L-30 X W-24 + G-5+5) INCH',
+    sampleNo: 'POLY004725',
+    price: 1.46,
+  },
+];
+
 /* ---------- EXCEL TEMPLATE HEADERS ---------- */
 const H1 = [
   'CompanyName',
@@ -76,20 +105,36 @@ const TYPES = [
 
 /* ---------- PURE HELPERS & FULLY DYNAMIC PARSERS ---------- */
 const txt = (v) => (v == null ? '' : String(v));
+const dimSignature = (s) => (txt(s).match(/\d+(?:\.\d+)?/g) || []).join('x');
+
+function findPresetByMeasurement(detectedMeas, kind) {
+  const sig = dimSignature(detectedMeas);
+  if (!sig) return null;
+
+  // Match by poly type + numeric dimensions first (handles "48 CM X 38 CM" == "L-48 X W-38 CM")
+  const byTypeAndDim = MEASUREMENT_PRESETS.find(
+    (p) =>
+      (!kind || p.type === kind) &&
+      dimSignature(p.measurement || p.description) === sig
+  );
+  if (byTypeAndDim) return byTypeAndDim;
+
+  // Fallback: match by numeric dimensions across any type
+  return (
+    MEASUREMENT_PRESETS.find(
+      (p) => dimSignature(p.measurement || p.description) === sig
+    ) || null
+  );
+}
 
 /**
  * Dynamically extracts measurement dimensions from any header cell, banner cell, or row cell.
- * Handles formats like:
- * - "GARMENT RATIO POLY\n48 CM X 38 CM"
- * - "CARTON BLISTER POLY\n30\" x24\"\nG-5+5\""
- * - "30 CM X 28 CM X 5 CM"
- * - "L-48 X W-38 CM"
  */
 function extractMeasurementFromText(raw) {
   const s = txt(raw).replace(/\r?\n/g, ' ').replace(/\s+/g, ' ').trim();
   if (!s) return '';
 
-  // 1. Check for Blister / Gusset style: 30" x 24" G-5+5" or L-30 X W-24 + G-5+5 INCH
+  // 1. Blister / Gusset style: 30" x 24" G-5+5" or L-30 X W-24 + G-5+5 INCH
   const mGusset = s.match(
     /(?:L\s*-?\s*)?(\d+(?:\.\d+)?)\s*(CM|INCH|IN|MM|["”])?\s*[X×*]\s*(?:W\s*-?\s*)?(\d+(?:\.\d+)?)\s*(CM|INCH|IN|MM|["”])?\s*(?:\+?\s*G\s*-?\s*|\+\s*)([\d.+]+)\s*(CM|INCH|IN|MM|["”])?/i
   );
@@ -100,27 +145,30 @@ function extractMeasurementFromText(raw) {
       mGusset[6] ||
       (/cm/i.test(s) ? 'CM' : 'INCH')
     ).toUpperCase();
-    const unit = rawUnit === '"' || rawUnit === '”' || rawUnit === 'IN' ? 'INCH' : rawUnit;
+    const unit =
+      rawUnit === '"' || rawUnit === '”' || rawUnit === 'IN' ? 'INCH' : rawUnit;
     return `L-${mGusset[1]} X W-${mGusset[3]} + G-${mGusset[5]} ${unit}`;
   }
 
-  // 2. Check for 3D measurement: 30 CM X 28 CM X 5 CM
+  // 2. 3D measurement: 30 CM X 28 CM X 5 CM
   const m3d = s.match(
     /(\d+(?:\.\d+)?)\s*(CM|INCH|IN|MM|["”])?\s*[X×*]\s*(\d+(?:\.\d+)?)\s*(CM|INCH|IN|MM|["”])?\s*[X×*]\s*(\d+(?:\.\d+)?)\s*(CM|INCH|IN|MM|["”])?/i
   );
   if (m3d) {
     const rawUnit = (m3d[2] || m3d[4] || m3d[6] || 'CM').toUpperCase();
-    const unit = rawUnit === '"' || rawUnit === '”' || rawUnit === 'IN' ? 'INCH' : rawUnit;
+    const unit =
+      rawUnit === '"' || rawUnit === '”' || rawUnit === 'IN' ? 'INCH' : rawUnit;
     return `${m3d[1]} ${unit} X ${m3d[3]} ${unit} X ${m3d[5]} ${unit}`;
   }
 
-  // 3. Check for 2D measurement: 48 CM X 38 CM or L-48 X W-38 CM or 30" x 24"
+  // 3. 2D measurement: 48 CM X 38 CM or L-48 X W-38 CM or 30" x 24"
   const m2d = s.match(
     /(?:L\s*-?\s*)?(\d+(?:\.\d+)?)\s*(CM|INCH|IN|MM|["”])?\s*[X×*]\s*(?:W\s*-?\s*)?(\d+(?:\.\d+)?)\s*(CM|INCH|IN|MM|["”])?/i
   );
   if (m2d) {
     const rawUnit = (m2d[2] || m2d[4] || 'CM').toUpperCase();
-    const unit = rawUnit === '"' || rawUnit === '”' || rawUnit === 'IN' ? 'INCH' : rawUnit;
+    const unit =
+      rawUnit === '"' || rawUnit === '”' || rawUnit === 'IN' ? 'INCH' : rawUnit;
     return `L-${m2d[1]} X W-${m2d[3]} ${unit}`;
   }
 
@@ -129,7 +177,10 @@ function extractMeasurementFromText(raw) {
 
 function buildDynamicDescription(kind, rawMeas) {
   const extracted = extractMeasurementFromText(rawMeas);
-  const fallback = txt(rawMeas).replace(/\r?\n/g, ' ').replace(/\s+/g, ' ').trim();
+  const fallback = txt(rawMeas)
+    .replace(/\r?\n/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
   const label = extracted || fallback;
 
   if (!label) {
@@ -147,7 +198,9 @@ function buildDynamicDescription(kind, rawMeas) {
       ? `PE GARMENT RATIO POLY (${m[1].toUpperCase()}) ${m[2].toUpperCase()}`
       : `PE GARMENT RATIO POLY (${label.toUpperCase()})`;
   }
-  const mb = label.match(/^(L-[\d.]+\s*X\s*W-[\d.]+(?:\s*\+\s*G-[\d.+]+)?)\s+(CM|INCH|MM)$/i);
+  const mb = label.match(
+    /^(L-[\d.]+\s*X\s*W-[\d.]+(?:\s*\+\s*G-[\d.+]+)?)\s+(CM|INCH|MM)$/i
+  );
   return mb
     ? `PE CARTON MASTER BLISTER POLY (${mb[1].toUpperCase()}) ${mb[2].toUpperCase()}`
     : `PE CARTON MASTER BLISTER POLY (${label.toUpperCase()})`;
@@ -228,7 +281,7 @@ function sheetArr(wb, re) {
 }
 
 /**
- * Dynamically parses ALL Style + IAL rows in Single Poly sheets (uses base size quantities)
+ * Dynamically parses ALL Style + IAL rows in Single Poly sheets
  */
 function parseSingle(a) {
   let dept = '';
@@ -249,7 +302,6 @@ function parseSingle(a) {
     });
   });
 
-  // Fallback: scan top rows for any dimension text if "measurement" label wasn't found
   if (!defaultMeas) {
     for (let i = 0; i < Math.min(8, a.length); i++) {
       for (let j = 0; j < (a[i] || []).length; j++) {
@@ -275,7 +327,6 @@ function parseSingle(a) {
     const col0Low = col0.toLowerCase();
     const col1Low = col1.toLowerCase();
 
-    // Detect table header row ("Style" | "IAL" | sizes...)
     if (col0Low === 'style') {
       sizes = [];
       measCol = -1;
@@ -294,7 +345,6 @@ function parseSingle(a) {
 
     if (!sizes.length) continue;
 
-    // Skip Grand Total or sub-total rows
     if (
       col0Low.startsWith('grand total') ||
       col1Low.startsWith('grand total') ||
@@ -303,7 +353,6 @@ function parseSingle(a) {
       continue;
     }
 
-    // Data row containing an IAL
     if (col1 && !/^(size|pantone|total)/i.test(col1Low)) {
       if (col0) lastStyle = col0;
       const rowMeas =
@@ -381,7 +430,6 @@ function parseGroup(a, kind) {
     cB = findCol(h, /qty in a poly/);
   }
 
-  // Dynamically scan all header cells (and banner rows above header) for measurement
   let headerDetectedMeas = '';
   if (cQ >= 0) {
     headerDetectedMeas = extractMeasurementFromText(T.raw[cQ]);
@@ -419,17 +467,17 @@ function parseGroup(a, kind) {
     const ial = txt(w[cIal]).trim();
     if (!ial) return;
 
-    // Clean Dept value (ignore accidental "Total (+3%)" labels in Dept column)
     const rawDept = cDept >= 0 ? txt(w[cDept]).trim() : '';
     const cleanDept = /^total/i.test(rawDept) ? '' : rawDept;
     if (cleanDept && !fallbackDept) fallbackDept = cleanDept;
     const rowDept = cleanDept || fallbackDept;
 
-    // Row-level measurement overrides header-level measurement if present
     const rowCellMeas = cM >= 0 ? txt(w[cM]).replace(/\s+/g, ' ').trim() : '';
     const parsedRowMeas = extractMeasurementFromText(rowCellMeas) || rowCellMeas;
     const effectiveMeas = parsedRowMeas || headerDetectedMeas;
-    const desc = buildDynamicDescription(kind, effectiveMeas);
+    const preset = findPresetByMeasurement(effectiveMeas, kind);
+    const desc =
+      preset?.description || buildDynamicDescription(kind, effectiveMeas);
 
     const key = `${ial}|${desc}`;
     let q = cQ >= 0 && typeof w[cQ] === 'number' ? w[cQ] : null;
@@ -450,7 +498,7 @@ function parseGroup(a, kind) {
         meas: effectiveMeas,
         desc,
         q: 0,
-        price: null,
+        price: preset?.price ?? null,
         st: [],
         po: [],
       };
@@ -540,21 +588,25 @@ export default function InterstoffSussanMultiPolyTool() {
 
       const nextGroups = [];
 
-      // Group Single Poly dynamically by detected measurement
+      // Group Single Poly dynamically by detected measurement & auto-fill Sample No + Price if matched
       if (D.single) {
         const byMeas = {};
         let n = 0;
         D.single.blocks.forEach((blk) => {
           const rawMeas = blk.meas || D.single.meas || '';
-          const normMeas = extractMeasurementFromText(rawMeas) || rawMeas || 'Auto-detected';
+          const normMeas =
+            extractMeasurementFromText(rawMeas) || rawMeas || 'Auto-detected';
           if (!byMeas[normMeas]) {
+            const preset = findPresetByMeasurement(normMeas, 'single');
             byMeas[normMeas] = {
               id: `single-${n++}`,
               k: 'single',
               label: normMeas,
-              desc: buildDynamicDescription('single', normMeas),
-              sn: '',
-              pr: D.single.price ?? 0,
+              desc:
+                preset?.description ||
+                buildDynamicDescription('single', normMeas),
+              sn: preset?.sampleNo || '',
+              pr: preset?.price ?? D.single.price ?? 0,
               blocks: [],
             };
             nextGroups.push(byMeas[normMeas]);
@@ -563,21 +615,25 @@ export default function InterstoffSussanMultiPolyTool() {
         });
       }
 
-      // Group Ratio & Blister dynamically by detected measurement/description
+      // Group Ratio & Blister dynamically by detected measurement & auto-fill Sample No + Price if matched
       ['ratio', 'blister'].forEach((k) => {
         if (!D[k]) return;
         const by = {};
         let n = 0;
-        let prev = D[k].price || 0;
+        let prev = D[k].price ?? null;
         D[k].items.forEach((item) => {
           if (!by[item.desc]) {
+            const preset = findPresetByMeasurement(
+              item.meas || item.desc,
+              k
+            );
             by[item.desc] = {
               id: `${k}-${n++}`,
               k,
               label: item.meas || 'Auto-detected',
-              desc: item.desc,
-              sn: '',
-              pr: null,
+              desc: preset?.description || item.desc,
+              sn: preset?.sampleNo || '',
+              pr: preset?.price ?? item.price ?? null,
               items: [],
             };
             nextGroups.push(by[item.desc]);
@@ -589,7 +645,7 @@ export default function InterstoffSussanMultiPolyTool() {
         });
         nextGroups.forEach((g) => {
           if (g.k !== k) return;
-          if (g.pr == null) g.pr = prev;
+          if (g.pr == null) g.pr = prev ?? 0;
           prev = g.pr;
         });
       });
@@ -687,7 +743,7 @@ export default function InterstoffSussanMultiPolyTool() {
       const autoTpo = edit.tpo || '';
 
       const r = new Array(23).fill('');
-      r[9] = sn;
+      r[9] = sn || '';
       r[10] = finalStyle;
       if (o.po) r[pc] = o.po;
       r[13] = autoTpo; // Col N: Auto TPO
@@ -697,7 +753,7 @@ export default function InterstoffSussanMultiPolyTool() {
       r[18] = o.desc;
       r[19] = o.qty;
       r[20] = bs;
-      r[21] = pr;
+      r[21] = pr ?? 0;
       r[22] = '/DZ';
       return r;
     };
@@ -944,7 +1000,7 @@ export default function InterstoffSussanMultiPolyTool() {
                     Sussan Multi-Measurement Poly → G-Poly
                   </h1>
                   <p className="text-xs sm:text-sm text-slate-300">
-                    Fully Dynamic Measurement Detection · Editable Unique IAL & Auto TPO
+                    Dynamic Measurement Detection · Auto Sample No & Price Lookup · Editable Unique IAL & Auto TPO
                   </p>
                 </div>
               </div>
@@ -1483,6 +1539,7 @@ export default function InterstoffSussanMultiPolyTool() {
                         <table className="w-full border-collapse text-left text-xs">
                           <thead>
                             <tr className="sticky top-0 z-10 bg-slate-50/95 border-b border-slate-200/80 text-[11px] font-semibold uppercase tracking-wider text-slate-500">
+                              <th className="py-2.5 px-3">Sample No</th>
                               <th className="py-2.5 px-3">Auto TPO (Col N)</th>
                               <th className="py-2.5 px-3">Style</th>
                               <th className="py-2.5 px-3">
@@ -1501,6 +1558,9 @@ export default function InterstoffSussanMultiPolyTool() {
                                 key={rIdx}
                                 className="hover:bg-slate-50/70 transition-colors"
                               >
+                                <td className="py-2 px-3 font-mono font-semibold text-slate-800 whitespace-nowrap">
+                                  {r[9] || '—'}
+                                </td>
                                 <td className="py-2 px-3 font-mono text-indigo-700 whitespace-nowrap">
                                   {r[13] || '—'}
                                 </td>
