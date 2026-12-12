@@ -17,38 +17,7 @@ import {
   Layers,
 } from 'lucide-react';
 
-/* ============================================================================
-   1. OPTIONAL PRESET CONFIG (Dynamic detection works even when empty)
-   Edit description, measurement, sampleNo, and price here if desired.
-   ============================================================================ */
-export const POLY_PRESETS = [
-  {
-    key: 'single_30x28x5',
-    type: 'single',
-    description: 'PE SINGLE POLY (30 CM X 28 CM X 5 CM)',
-    measurement: '30 CM X 28 CM X 5 CM',
-    sampleNo: 'POLY004723',
-    price: 0.33,
-  },
-  {
-    key: 'ratio_48x38',
-    type: 'ratio',
-    description: 'PE GARMENT RATIO POLY (L-48 X W-38) CM',
-    measurement: 'L-48 X W-38 CM',
-    sampleNo: 'POLY004724',
-    price: 0.42,
-  },
-  {
-    key: 'blister_30x24_g5_5',
-    type: 'blister',
-    description: 'PE CARTON MASTER BLISTER POLY (L-30 X W-24 + G-5+5) INCH',
-    measurement: 'L-30 X W-24 + G-5+5 INCH',
-    sampleNo: 'POLY004725',
-    price: 1.46,
-  },
-];
-
-/* ---------- CONSTANTS ---------- */
+/* ---------- EXCEL TEMPLATE HEADERS ---------- */
 const H1 = [
   'CompanyName',
   'CustomerName',
@@ -105,69 +74,83 @@ const TYPES = [
   { k: 'blister', t: 'Blister Poly', slug: 'Blister_Poly', ph: 'POLY004725' },
 ];
 
-/* ---------- PURE HELPERS & DYNAMIC PARSERS ---------- */
+/* ---------- PURE HELPERS & FULLY DYNAMIC PARSERS ---------- */
 const txt = (v) => (v == null ? '' : String(v));
-const normKey = (s) => txt(s).replace(/\s+/g, ' ').trim().toUpperCase();
-const extractNums = (s) => (txt(s).match(/\d+(?:\.\d+)?/g) || []).join('x');
 
-function matchPreset(description, measurement = '', type = '') {
-  const nDesc = normKey(description);
-  const nMeas = normKey(measurement);
-  const nums = extractNums(measurement || description);
+/**
+ * Dynamically extracts measurement dimensions from any header cell, banner cell, or row cell.
+ * Handles formats like:
+ * - "GARMENT RATIO POLY\n48 CM X 38 CM"
+ * - "CARTON BLISTER POLY\n30\" x24\"\nG-5+5\""
+ * - "30 CM X 28 CM X 5 CM"
+ * - "L-48 X W-38 CM"
+ */
+function extractMeasurementFromText(raw) {
+  const s = txt(raw).replace(/\r?\n/g, ' ').replace(/\s+/g, ' ').trim();
+  if (!s) return '';
 
-  const exact = POLY_PRESETS.find(
-    (p) =>
-      (!type || p.type === type) &&
-      (normKey(p.description) === nDesc ||
-        (nMeas && normKey(p.measurement) === nMeas))
+  // 1. Check for Blister / Gusset style: 30" x 24" G-5+5" or L-30 X W-24 + G-5+5 INCH
+  const mGusset = s.match(
+    /(?:L\s*-?\s*)?(\d+(?:\.\d+)?)\s*(CM|INCH|IN|MM|["”])?\s*[X×*]\s*(?:W\s*-?\s*)?(\d+(?:\.\d+)?)\s*(CM|INCH|IN|MM|["”])?\s*(?:\+?\s*G\s*-?\s*|\+\s*)([\d.+]+)\s*(CM|INCH|IN|MM|["”])?/i
   );
-  if (exact) return exact;
-
-  if (nums) {
-    const byDim = POLY_PRESETS.find(
-      (p) =>
-        (!type || p.type === type) &&
-        extractNums(p.measurement || p.description) === nums
-    );
-    if (byDim) return byDim;
+  if (mGusset) {
+    const rawUnit = (
+      mGusset[2] ||
+      mGusset[4] ||
+      mGusset[6] ||
+      (/cm/i.test(s) ? 'CM' : 'INCH')
+    ).toUpperCase();
+    const unit = rawUnit === '"' || rawUnit === '”' || rawUnit === 'IN' ? 'INCH' : rawUnit;
+    return `L-${mGusset[1]} X W-${mGusset[3]} + G-${mGusset[5]} ${unit}`;
   }
 
-  return null;
+  // 2. Check for 3D measurement: 30 CM X 28 CM X 5 CM
+  const m3d = s.match(
+    /(\d+(?:\.\d+)?)\s*(CM|INCH|IN|MM|["”])?\s*[X×*]\s*(\d+(?:\.\d+)?)\s*(CM|INCH|IN|MM|["”])?\s*[X×*]\s*(\d+(?:\.\d+)?)\s*(CM|INCH|IN|MM|["”])?/i
+  );
+  if (m3d) {
+    const rawUnit = (m3d[2] || m3d[4] || m3d[6] || 'CM').toUpperCase();
+    const unit = rawUnit === '"' || rawUnit === '”' || rawUnit === 'IN' ? 'INCH' : rawUnit;
+    return `${m3d[1]} ${unit} X ${m3d[3]} ${unit} X ${m3d[5]} ${unit}`;
+  }
+
+  // 3. Check for 2D measurement: 48 CM X 38 CM or L-48 X W-38 CM or 30" x 24"
+  const m2d = s.match(
+    /(?:L\s*-?\s*)?(\d+(?:\.\d+)?)\s*(CM|INCH|IN|MM|["”])?\s*[X×*]\s*(?:W\s*-?\s*)?(\d+(?:\.\d+)?)\s*(CM|INCH|IN|MM|["”])?/i
+  );
+  if (m2d) {
+    const rawUnit = (m2d[2] || m2d[4] || 'CM').toUpperCase();
+    const unit = rawUnit === '"' || rawUnit === '”' || rawUnit === 'IN' ? 'INCH' : rawUnit;
+    return `L-${m2d[1]} X W-${m2d[3]} ${unit}`;
+  }
+
+  return '';
 }
 
 function buildDynamicDescription(kind, rawMeas) {
-  const cleaned = txt(rawMeas).replace(/\s+/g, ' ').trim();
-  if (!cleaned) {
+  const extracted = extractMeasurementFromText(rawMeas);
+  const fallback = txt(rawMeas).replace(/\r?\n/g, ' ').replace(/\s+/g, ' ').trim();
+  const label = extracted || fallback;
+
+  if (!label) {
     if (kind === 'single') return 'PE SINGLE POLY';
     if (kind === 'ratio') return 'PE GARMENT RATIO POLY';
     return 'PE CARTON MASTER BLISTER POLY';
   }
 
   if (kind === 'single') {
-    return `PE SINGLE POLY (${cleaned.toUpperCase()})`;
+    return `PE SINGLE POLY (${label.toUpperCase()})`;
   }
-
   if (kind === 'ratio') {
-    const m = cleaned.match(
-      /(?:L\s*-?\s*)?(\d+(?:\.\d+)?)\s*(CM|INCH|IN|MM)?\s*[X×*]\s*(?:W\s*-?\s*)?(\d+(?:\.\d+)?)\s*(CM|INCH|IN|MM)?/i
-    );
-    if (m) {
-      const unit = (m[2] || m[4] || 'CM').toUpperCase();
-      return `PE GARMENT RATIO POLY (L-${m[1]} X W-${m[3]}) ${unit}`;
-    }
-    return `PE GARMENT RATIO POLY (${cleaned.toUpperCase()})`;
+    const m = label.match(/^(L-[\d.]+\s*X\s*W-[\d.]+)\s+(CM|INCH|MM)$/i);
+    return m
+      ? `PE GARMENT RATIO POLY (${m[1].toUpperCase()}) ${m[2].toUpperCase()}`
+      : `PE GARMENT RATIO POLY (${label.toUpperCase()})`;
   }
-
-  // Blister dynamic parsing (handles e.g. 30" x 24" G-5+5" or 30x24+5+5)
-  const mb = cleaned.match(
-    /(?:L\s*-?\s*)?(\d+(?:\.\d+)?)\s*["”]?\s*[X×*]\s*(?:W\s*-?\s*)?(\d+(?:\.\d+)?)\s*["”]?(?:[\s\S]*?(?:G\s*-?\s*|\+\s*)([\d.+]+))?/i
-  );
-  if (mb) {
-    const unit = /cm/i.test(cleaned) ? 'CM' : 'INCH';
-    const gusset = mb[3] ? ` + G-${mb[3].replace(/["”]/g, '')}` : '';
-    return `PE CARTON MASTER BLISTER POLY (L-${mb[1]} X W-${mb[2]}${gusset}) ${unit}`;
-  }
-  return `PE CARTON MASTER BLISTER POLY (${cleaned.toUpperCase()})`;
+  const mb = label.match(/^(L-[\d.]+\s*X\s*W-[\d.]+(?:\s*\+\s*G-[\d.+]+)?)\s+(CM|INCH|MM)$/i);
+  return mb
+    ? `PE CARTON MASTER BLISTER POLY (${mb[1].toUpperCase()}) ${mb[2].toUpperCase()}`
+    : `PE CARTON MASTER BLISTER POLY (${label.toUpperCase()})`;
 }
 
 function priceOf(s) {
@@ -245,7 +228,7 @@ function sheetArr(wb, re) {
 }
 
 /**
- * Parses ALL Style + IAL rows in Single Poly sheets (fixes stopping after 1st IAL)
+ * Dynamically parses ALL Style + IAL rows in Single Poly sheets (uses base size quantities)
  */
 function parseSingle(a) {
   let dept = '';
@@ -266,11 +249,24 @@ function parseSingle(a) {
     });
   });
 
+  // Fallback: scan top rows for any dimension text if "measurement" label wasn't found
+  if (!defaultMeas) {
+    for (let i = 0; i < Math.min(8, a.length); i++) {
+      for (let j = 0; j < (a[i] || []).length; j++) {
+        const found = extractMeasurementFromText(a[i][j]);
+        if (found) {
+          defaultMeas = found;
+          break;
+        }
+      }
+      if (defaultMeas) break;
+    }
+  }
+
   const blocks = [];
   let sizes = [];
   let measCol = -1;
   let lastStyle = '';
-  let lastBlock = null;
 
   for (let i = 0; i < a.length; i++) {
     const row = a[i];
@@ -284,7 +280,6 @@ function parseSingle(a) {
       sizes = [];
       measCol = -1;
       lastStyle = '';
-      lastBlock = null;
       for (let j = 2; j < row.length; j++) {
         const h = txt(row[j]).trim();
         if (/measurement/i.test(h)) {
@@ -299,26 +294,16 @@ function parseSingle(a) {
 
     if (!sizes.length) continue;
 
-    // Stop at Grand Total rows
-    if (col0Low.startsWith('grand total') || col1Low.startsWith('grand total')) {
-      lastBlock = null;
+    // Skip Grand Total or sub-total rows
+    if (
+      col0Low.startsWith('grand total') ||
+      col1Low.startsWith('grand total') ||
+      (!col0 && col1Low.startsWith('total'))
+    ) {
       continue;
     }
 
-    // If this is a "Total (+3%)" or "Total" sub-row immediately following an IAL data row,
-    // attach its rounded values to `lastBlock` and CONTINUE scanning subsequent IAL rows!
-    if (!col0 && col1Low.startsWith('total')) {
-      if (lastBlock) {
-        sizes.forEach((s) => {
-          const v = typeof row[s.c] === 'number' ? row[s.c] : null;
-          if (v != null) lastBlock.tr[s.n] = v;
-        });
-        lastBlock = null;
-      }
-      continue;
-    }
-
-    // Data row containing an IAL (Style may be explicit or inherited from merged cell above)
+    // Data row containing an IAL
     if (col1 && !/^(size|pantone|total)/i.test(col1Low)) {
       if (col0) lastStyle = col0;
       const rowMeas =
@@ -331,16 +316,13 @@ function parseSingle(a) {
         tot[s.n] = Number(row[s.c]) || 0;
       });
 
-      const block = {
+      blocks.push({
         style: lastStyle,
         ial: col1,
         meas: rowMeas,
         sizes: sizes.map((s) => s.n),
         tot,
-        tr: {},
-      };
-      blocks.push(block);
-      lastBlock = block;
+      });
     }
   }
 
@@ -366,7 +348,7 @@ function parseTable(a) {
     if (w[0] == null && w[3] == null) continue;
     data.push(w);
   }
-  return { h, raw: a[hi], data };
+  return { hi, h, raw: a[hi], data };
 }
 
 function findCol(h, re) {
@@ -385,34 +367,49 @@ function parseGroup(a, kind) {
   const cIal = findCol(h, /^ial$/);
   const cDept = findCol(h, /^dept$/);
   const cPr = findCol(h, /^price$/);
-  const cM = findCol(h, /^measurement|size/);
+  const cM = findCol(h, /measurement|size|dimension/);
 
   let cQ;
   let cA;
   let cB;
   if (kind === 'ratio') {
-    cQ = findCol(h, /qtys|ratio poly/);
+    cQ = findCol(h, /qtys|ratio poly|\d+\s*(?:cm|inch|in|mm)?\s*[x×*]\s*\d+/);
     cA = findCol(h, /^ratio?n?$/);
   } else {
-    cQ = findCol(h, /blister/);
+    cQ = findCol(h, /blister|\d+\s*["”]?\s*[x×*]\s*\d+/);
     cA = findCol(h, /gmt qty/);
     cB = findCol(h, /qty in a poly/);
   }
 
-  let price = null;
-  let headerRawMeas = '';
-
+  // Dynamically scan all header cells (and banner rows above header) for measurement
+  let headerDetectedMeas = '';
   if (cQ >= 0) {
-    // Dynamically extract any dimension text from the header cell (e.g., "GARMENT RATIO POLY\n48 CM X 38 CM" or "CARTON BLISTER POLY\n30\" x24\"\nG-5+5\"")
-    const rawHeader = txt(T.raw[cQ]);
-    const lines = rawHeader
-      .split(/\r?\n/)
-      .map((l) => l.trim())
-      .filter(Boolean);
-    const dimLines = lines.filter((l) => /\d+\s*["”]?\s*[x×*]/i.test(l) || /^g-?\s*\d/i.test(l));
-    headerRawMeas = dimLines.join(' ').trim();
+    headerDetectedMeas = extractMeasurementFromText(T.raw[cQ]);
+  }
+  if (!headerDetectedMeas) {
+    for (let c = 0; c < T.raw.length; c++) {
+      const found = extractMeasurementFromText(T.raw[c]);
+      if (found) {
+        headerDetectedMeas = found;
+        break;
+      }
+    }
+  }
+  if (!headerDetectedMeas) {
+    for (let r = 0; r < T.hi; r++) {
+      for (let c = 0; c < (a[r] || []).length; c++) {
+        const found = extractMeasurementFromText(a[r][c]);
+        if (found) {
+          headerDetectedMeas = found;
+          break;
+        }
+      }
+      if (headerDetectedMeas) break;
+    }
   }
 
+  let price = null;
+  let fallbackDept = '';
   const g = {};
   const order = [];
 
@@ -422,13 +419,19 @@ function parseGroup(a, kind) {
     const ial = txt(w[cIal]).trim();
     if (!ial) return;
 
-    const rowMeas = cM >= 0 ? txt(w[cM]).replace(/\s+/g, ' ').trim() : '';
-    const effectiveMeas = rowMeas || headerRawMeas;
-    const dynamicDesc = buildDynamicDescription(kind, effectiveMeas);
-    const preset = matchPreset(dynamicDesc, effectiveMeas, kind);
-    const d = preset ? preset.description : dynamicDesc;
+    // Clean Dept value (ignore accidental "Total (+3%)" labels in Dept column)
+    const rawDept = cDept >= 0 ? txt(w[cDept]).trim() : '';
+    const cleanDept = /^total/i.test(rawDept) ? '' : rawDept;
+    if (cleanDept && !fallbackDept) fallbackDept = cleanDept;
+    const rowDept = cleanDept || fallbackDept;
 
-    const key = `${ial}|${d}`;
+    // Row-level measurement overrides header-level measurement if present
+    const rowCellMeas = cM >= 0 ? txt(w[cM]).replace(/\s+/g, ' ').trim() : '';
+    const parsedRowMeas = extractMeasurementFromText(rowCellMeas) || rowCellMeas;
+    const effectiveMeas = parsedRowMeas || headerDetectedMeas;
+    const desc = buildDynamicDescription(kind, effectiveMeas);
+
+    const key = `${ial}|${desc}`;
     let q = cQ >= 0 && typeof w[cQ] === 'number' ? w[cQ] : null;
     if (q == null) {
       if (kind === 'ratio') {
@@ -443,9 +446,9 @@ function parseGroup(a, kind) {
     if (!g[key]) {
       g[key] = {
         ial,
-        dept: txt(w[cDept]).trim(),
+        dept: rowDept,
         meas: effectiveMeas,
-        desc: d,
+        desc,
         q: 0,
         price: null,
         st: [],
@@ -501,7 +504,6 @@ export default function InterstoffSussanMultiPolyTool() {
   const [joinSep, setJoinSep] = useState(', ');
   const [poColIdx, setPoColIdx] = useState(12);
   const [skipZeroSizes, setSkipZeroSizes] = useState(true);
-  const [useBuyerSinglePlus3, setUseBuyerSinglePlus3] = useState(true);
 
   const fileInputRef = useRef(null);
 
@@ -543,23 +545,21 @@ export default function InterstoffSussanMultiPolyTool() {
         const byMeas = {};
         let n = 0;
         D.single.blocks.forEach((blk) => {
-          const mKey = blk.meas || D.single.meas || 'Default';
-          if (!byMeas[mKey]) {
-            const dynDesc = buildDynamicDescription('single', blk.meas || D.single.meas);
-            const preset = matchPreset(dynDesc, blk.meas || D.single.meas, 'single');
-            byMeas[mKey] = {
+          const rawMeas = blk.meas || D.single.meas || '';
+          const normMeas = extractMeasurementFromText(rawMeas) || rawMeas || 'Auto-detected';
+          if (!byMeas[normMeas]) {
+            byMeas[normMeas] = {
               id: `single-${n++}`,
               k: 'single',
-              measKey: mKey,
-              label: blk.meas || D.single.meas || 'Auto-detected',
-              desc: preset?.description || dynDesc,
-              sn: preset?.sampleNo || '',
-              pr: preset?.price ?? D.single.price ?? 0,
+              label: normMeas,
+              desc: buildDynamicDescription('single', normMeas),
+              sn: '',
+              pr: D.single.price ?? 0,
               blocks: [],
             };
-            nextGroups.push(byMeas[mKey]);
+            nextGroups.push(byMeas[normMeas]);
           }
-          byMeas[mKey].blocks.push(blk);
+          byMeas[normMeas].blocks.push(blk);
         });
       }
 
@@ -571,14 +571,13 @@ export default function InterstoffSussanMultiPolyTool() {
         let prev = D[k].price || 0;
         D[k].items.forEach((item) => {
           if (!by[item.desc]) {
-            const preset = matchPreset(item.desc, item.meas, k);
             by[item.desc] = {
               id: `${k}-${n++}`,
               k,
-              label: item.meas || item.desc,
-              desc: preset?.description || item.desc,
-              sn: preset?.sampleNo || '',
-              pr: preset?.price ?? null,
+              label: item.meas || 'Auto-detected',
+              desc: item.desc,
+              sn: '',
+              pr: null,
               items: [],
             };
             nextGroups.push(by[item.desc]);
@@ -716,7 +715,7 @@ export default function InterstoffSussanMultiPolyTool() {
         sourceBlocks.forEach((b) => {
           const k = b.ial.trim();
           if (!by[k]) {
-            by[k] = { ial: b.ial, styles: [], sizes: [], base: {}, raw: {} };
+            by[k] = { ial: b.ial, styles: [], sizes: [], base: {} };
             ord.push(k);
           }
           const m = by[k];
@@ -725,17 +724,15 @@ export default function InterstoffSussanMultiPolyTool() {
           b.sizes.forEach((z) => {
             if (m.sizes.indexOf(z) < 0) m.sizes.push(z);
             const raw = b.tot[z] || 0;
-            const buyerRowQty =
-              useBuyerSinglePlus3 && b.tr[z] != null ? b.tr[z] : raw;
-            m.raw[z] = (m.raw[z] || 0) + raw;
-            m.base[z] = (m.base[z] || 0) + buyerRowQty;
+            m.base[z] = (m.base[z] || 0) + raw;
           });
         });
 
         ord.forEach((k) => {
           const m = by[k];
           m.sizes.forEach((z) => {
-            if (skipZeroSizes && !m.raw[z]) return;
+            const baseQty = m.base[z] || 0;
+            if (skipZeroSizes && baseQty === 0) return;
             out.push(
               makeRow(g.sn, g.pr, {
                 style: m.styles.join(joinSep),
@@ -743,7 +740,7 @@ export default function InterstoffSussanMultiPolyTool() {
                 size: z,
                 dept: d.dept,
                 desc: g.desc,
-                qty: rnd((m.base[z] || 0) * (1 + exVal / 100)),
+                qty: rnd(baseQty * (1 + exVal / 100)),
               })
             );
           });
@@ -776,14 +773,12 @@ export default function InterstoffSussanMultiPolyTool() {
     joinSep,
     poColIdx,
     skipZeroSizes,
-    useBuyerSinglePlus3,
   ]);
 
   /* ---------- UNIQUE IAL SUMMARY AGGREGATION ---------- */
   const ialSummary = useMemo(() => {
     const map = new Map();
 
-    // Seed from ialEdits so every detected IAL appears even if quantities change
     Object.keys(ialEdits).forEach((ial) => {
       map.set(ial, {
         ial,
@@ -877,23 +872,6 @@ export default function InterstoffSussanMultiPolyTool() {
     );
   };
 
-  const applyPresetToGroup = (id, presetKey) => {
-    const preset = POLY_PRESETS.find((p) => p.key === presetKey);
-    if (!preset) return;
-    setGroups((prev) =>
-      prev.map((g) =>
-        g.id === id
-          ? {
-              ...g,
-              desc: preset.description,
-              sn: preset.sampleNo,
-              pr: preset.price,
-            }
-          : g
-      )
-    );
-  };
-
   const autoNumberSamples = (kind) => {
     const kindGroups = groups.filter((g) => g.k === kind);
     if (!kindGroups.length) return;
@@ -920,7 +898,6 @@ export default function InterstoffSussanMultiPolyTool() {
     if (!rows || !rows.length) return;
 
     const wb = XLSX.utils.book_new();
-    // Sheet1 Row 1: Headers (H1), Row 2: Blank + Red Fill, Row 3+: Data
     const s1 = XLSX.utils.aoa_to_sheet([H1, new Array(23).fill('')].concat(rows));
 
     for (let c = 0; c < 23; c++) {
@@ -967,7 +944,7 @@ export default function InterstoffSussanMultiPolyTool() {
                     Sussan Multi-Measurement Poly → G-Poly
                   </h1>
                   <p className="text-xs sm:text-sm text-slate-300">
-                    Dynamic Measurement Detection · Editable Unique IAL & Auto TPO · Multi-Sheet Converter
+                    Fully Dynamic Measurement Detection · Editable Unique IAL & Auto TPO
                   </p>
                 </div>
               </div>
@@ -1062,7 +1039,7 @@ export default function InterstoffSussanMultiPolyTool() {
               Click or drop the buyer <span className="font-mono">.xlsx</span> booking file here
             </p>
             <p className="text-xs text-slate-500 mt-1">
-              Reads all IALs & dynamically detects measurements across Single, Ratio, and Blister sheets
+              Dynamically reads all IALs & measurements from Single, Ratio, and Blister sheets
             </p>
           </div>
 
@@ -1097,7 +1074,7 @@ export default function InterstoffSussanMultiPolyTool() {
                     Unique IAL Summary & Auto TPO Mapping
                   </h2>
                   <p className="text-xs text-slate-500">
-                    Edit Auto TPO (Col N), Style, or Dept per IAL — changes update all output tables & Excel exports live
+                    Edit Auto TPO (Col N), Style, or Dept per IAL — changes sync to all output tables & Excel files
                   </p>
                 </div>
               </div>
@@ -1342,7 +1319,7 @@ export default function InterstoffSussanMultiPolyTool() {
             </label>
           </div>
 
-          <div className="flex flex-wrap items-center gap-6 pt-1">
+          <div className="pt-1">
             <label className="inline-flex items-start gap-2 text-xs sm:text-sm text-slate-700 cursor-pointer select-none">
               <input
                 type="checkbox"
@@ -1354,21 +1331,6 @@ export default function InterstoffSussanMultiPolyTool() {
                 <span className="font-medium text-slate-900">Skip zero-quantity sizes</span>
                 <span className="block text-xs text-slate-500">
                   Omit size rows with 0 pcs in size-matrix sheets
-                </span>
-              </span>
-            </label>
-
-            <label className="inline-flex items-start gap-2 text-xs sm:text-sm text-slate-700 cursor-pointer select-none">
-              <input
-                type="checkbox"
-                checked={useBuyerSinglePlus3}
-                onChange={(e) => setUseBuyerSinglePlus3(e.target.checked)}
-                className="rounded accent-indigo-600 mt-0.5"
-              />
-              <span>
-                <span className="font-medium text-slate-900">Use buyer's Total (+3%) rows</span>
-                <span className="block text-xs text-slate-500">
-                  Applies pre-rounded +3% booking quantities per IAL when present
                 </span>
               </span>
             </label>
@@ -1440,38 +1402,18 @@ export default function InterstoffSussanMultiPolyTool() {
                             {g.desc}
                           </h3>
                           <p className="text-[11px] text-slate-500 font-mono">
-                            Auto-detected measurement: {g.label}
+                            Detected measurement: {g.label}
                           </p>
                         </div>
 
-                        <div className="flex flex-wrap items-center gap-2">
-                          <select
-                            aria-label="Apply preset"
-                            value=""
-                            onChange={(e) => {
-                              if (e.target.value) {
-                                applyPresetToGroup(g.id, e.target.value);
-                              }
-                            }}
-                            className="rounded-xl bg-slate-50 border border-slate-200 px-3 py-2 text-xs font-medium text-slate-700 focus:outline-none focus:ring-2 focus:ring-indigo-500/30"
-                          >
-                            <option value="">Apply Preset...</option>
-                            {POLY_PRESETS.map((p) => (
-                              <option key={p.key} value={p.key}>
-                                {p.sampleNo} — {p.measurement} (${p.price})
-                              </option>
-                            ))}
-                          </select>
-
-                          <button
-                            type="button"
-                            onClick={() => exportRowsToExcel(g.rows, outBaseSlug)}
-                            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-semibold bg-emerald-600 hover:bg-emerald-700 text-white shadow-2xs transition cursor-pointer"
-                          >
-                            <Download className="w-3.5 h-3.5" />
-                            Download {formatOutputFilename(outBaseSlug)}.xlsx
-                          </button>
-                        </div>
+                        <button
+                          type="button"
+                          onClick={() => exportRowsToExcel(g.rows, outBaseSlug)}
+                          className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-semibold bg-emerald-600 hover:bg-emerald-700 text-white shadow-2xs transition cursor-pointer"
+                        >
+                          <Download className="w-3.5 h-3.5" />
+                          Download {formatOutputFilename(outBaseSlug)}.xlsx
+                        </button>
                       </div>
 
                       <div className="grid grid-cols-1 sm:grid-cols-4 gap-4">
