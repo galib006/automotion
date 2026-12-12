@@ -33,6 +33,11 @@ const DEFAULT_SETTINGS = {
   div: 100,
 };
 
+const DEFAULT_SAMPLES = [
+  { kind: 'single', label: 'Single Poly', sampleNo: 'POLY004705' },
+  { kind: 'gusset', label: 'Gusset Poly', sampleNo: 'POLY004706' },
+];
+
 const SETTING_LABELS = [
   { key: 'thick', label: 'Thickness', step: 'any' },
   { key: 'lbs', label: 'Constant (per lb)', step: 'any' },
@@ -98,6 +103,11 @@ function nextSampleNo(seed, offset) {
   return m[1] + String(Number(m[2]) + offset).padStart(m[2].length, '0');
 }
 
+function getPolyDefaultSample(rowKind, polySamples) {
+  const found = (polySamples || DEFAULT_SAMPLES).find((item) => item.kind === rowKind);
+  return found ? found.sampleNo : '';
+}
+
 function computeTakaPrice(row, settings) {
   if (row.kind === 'gum') return toNum(row.G);
   if (row.kind === 'tag') return row.L ? (toNum(row.G) / toNum(row.L)) * 12 : 0;
@@ -124,10 +134,11 @@ function computeTakaPrice(row, settings) {
   return each * 12 * settings.rate;
 }
 
+// Truncates to 4 decimal places without rounding up (e.g. 0.194567 -> 0.1945)
 function computeGPrice(row, settings) {
   if (!settings.div) return 0;
-  const k = row.kind === 'tag' || row.kind === 'gum' ? 1e4 : 1e5;
-  return Math.round((computeTakaPrice(row, settings) / settings.div) * k) / k;
+  const rawPrice = computeTakaPrice(row, settings) / settings.div;
+  return Math.floor(rawPrice * 1e4 + 1e-9) / 1e4;
 }
 
 function buildDescription(row) {
@@ -443,6 +454,15 @@ export default function AngelPolyTagpinGumtapeTool() {
     }
   });
 
+  const [polySamples, setPolySamples] = useState(() => {
+    try {
+      const saved = JSON.parse(localStorage.getItem('gpoly-default-samples') || 'null');
+      return Array.isArray(saved) && saved.length ? saved : DEFAULT_SAMPLES.map((s) => ({ ...s }));
+    } catch {
+      return DEFAULT_SAMPLES.map((s) => ({ ...s }));
+    }
+  });
+
   const [rows, setRows] = useState([]);
   const [starts, setStarts] = useState({ poly: '', tag: '', gum: '' });
   const [status, setStatus] = useState({ text: '', type: 'neutral' });
@@ -462,10 +482,23 @@ export default function AngelPolyTagpinGumtapeTool() {
     return g;
   }, [rows]);
 
-  const applySampleNumbering = useCallback((targetRows, startMap) => {
+  const applySampleNumbering = useCallback((targetRows, startMap, currentPolySamples) => {
     const counters = {};
     return targetRows.map((r) => {
       const k = getRowGroup(r);
+      if (k === 'poly') {
+        const seed = startMap.poly;
+        if (seed) {
+          counters.poly = counters.poly || 0;
+          const sample = nextSampleNo(seed, counters.poly);
+          counters.poly++;
+          return { ...r, sample };
+        }
+        return {
+          ...r,
+          sample: getPolyDefaultSample(r.kind, currentPolySamples) || r.sample,
+        };
+      }
       counters[k] = counters[k] || 0;
       const seed = startMap[k];
       const sample = seed ? nextSampleNo(seed, counters[k]) : r.sample;
@@ -505,22 +538,23 @@ export default function AngelPolyTagpinGumtapeTool() {
 
     const nextStarts = { poly: '', tag: '', gum: '' };
     groupsFound.forEach((k) => {
+      if (k === 'poly') {
+        nextStarts.poly = '';
+        return;
+      }
       try {
-        const saved =
-          localStorage.getItem(`gpoly-next-${k}`) ||
-          (k === 'poly' ? localStorage.getItem('gpoly-next') : '') ||
-          '';
+        const saved = localStorage.getItem(`gpoly-next-${k}`) || '';
         nextStarts[k] = saved;
       } catch {}
     });
 
-    const numberedRows = applySampleNumbering(added, nextStarts);
+    const numberedRows = applySampleNumbering(added, nextStarts, polySamples);
     setStarts(nextStarts);
     setRows(numberedRows);
 
     const okCount = files.length - errors.length;
     const summaryMsg = numberedRows.length
-      ? `Read ${numberedRows.length} line(s) from ${okCount} file(s). Enter the first sample no for each group, then download.`
+      ? `Read ${numberedRows.length} line(s) from ${okCount} file(s). Default sample numbers applied — adjust if needed, then download.`
       : '';
     setStatus({
       text: [summaryMsg, errors.join(' | ')].filter(Boolean).join(' '),
@@ -547,15 +581,42 @@ export default function AngelPolyTagpinGumtapeTool() {
     } catch {}
   };
 
+  const handleDefaultPolySampleChange = (kind, value) => {
+    const trimmed = value.trim();
+    const updatedSamples = polySamples.map((item) =>
+      item.kind === kind ? { ...item, sampleNo: trimmed } : item
+    );
+    setPolySamples(updatedSamples);
+    try {
+      localStorage.setItem('gpoly-default-samples', JSON.stringify(updatedSamples));
+    } catch {}
+
+    const updatedStarts = { ...starts, poly: '' };
+    setStarts(updatedStarts);
+    setRows((prev) => applySampleNumbering(prev, updatedStarts, updatedSamples));
+  };
+
+  const handleResetDefaultSamples = () => {
+    const resetList = DEFAULT_SAMPLES.map((s) => ({ ...s }));
+    setPolySamples(resetList);
+    try {
+      localStorage.setItem('gpoly-default-samples', JSON.stringify(resetList));
+    } catch {}
+
+    const updatedStarts = { ...starts, poly: '' };
+    setStarts(updatedStarts);
+    setRows((prev) => applySampleNumbering(prev, updatedStarts, resetList));
+  };
+
   const handleStartSeedChange = (groupKey, value) => {
     const trimmed = value.trim();
     const updatedStarts = { ...starts, [groupKey]: trimmed };
     setStarts(updatedStarts);
-    setRows((prev) => applySampleNumbering(prev, updatedStarts));
+    setRows((prev) => applySampleNumbering(prev, updatedStarts, polySamples));
   };
 
   const handleApplyNumbering = () => {
-    setRows((prev) => applySampleNumbering(prev, starts));
+    setRows((prev) => applySampleNumbering(prev, starts, polySamples));
   };
 
   const handleRowFieldChange = (index, field, rawVal) => {
@@ -572,6 +633,9 @@ export default function AngelPolyTagpinGumtapeTool() {
           copy[field] = rawVal;
           if (field === 'kind') {
             copy.desc = buildDescription(copy);
+            if (!starts.poly && (rawVal === 'single' || rawVal === 'gusset')) {
+              copy.sample = getPolyDefaultSample(rawVal, polySamples);
+            }
           }
         }
         return copy;
@@ -584,14 +648,14 @@ export default function AngelPolyTagpinGumtapeTool() {
       const next = [...prev];
       const clone = { ...prev[index], split: 1, qty: 0 };
       next.splice(index + 1, 0, clone);
-      return applySampleNumbering(next, starts);
+      return applySampleNumbering(next, starts, polySamples);
     });
   };
 
   const handleDeleteRow = (index) => {
     setRows((prev) => {
       const next = prev.filter((_, i) => i !== index);
-      return applySampleNumbering(next, starts);
+      return applySampleNumbering(next, starts, polySamples);
     });
   };
 
@@ -633,11 +697,13 @@ export default function AngelPolyTagpinGumtapeTool() {
 
     try {
       XLSX.writeFile(wb, fileName);
-      const lastSample = sub[sub.length - 1]?.sample;
-      if (lastSample) {
-        try {
-          localStorage.setItem(`gpoly-next-${groupKey}`, nextSampleNo(lastSample, 1));
-        } catch {}
+      if (groupKey !== 'poly') {
+        const lastSample = sub[sub.length - 1]?.sample;
+        if (lastSample) {
+          try {
+            localStorage.setItem(`gpoly-next-${groupKey}`, nextSampleNo(lastSample, 1));
+          } catch {}
+        }
       }
       setStatus({
         text: `${GROUP_META[groupKey].name} file (${fileName}) downloaded.`,
@@ -659,7 +725,6 @@ export default function AngelPolyTagpinGumtapeTool() {
     setTimeout(() => setTsvCopied(false), 2000);
   };
 
-  // Dynamic column headers based on active row types
   const columnHeaders = useMemo(() => {
     if (activeGroups.length > 1) {
       return [
@@ -711,7 +776,7 @@ export default function AngelPolyTagpinGumtapeTool() {
                 <div>
                   <div className="flex items-center gap-2.5">
                     <h1 className="text-xl sm:text-2xl font-extrabold tracking-tight">
-                      Angel — Poly, Tag Pin &amp; Gum Tape to G-Format
+                      Angel — Poly, Tag Pin & Gum Tape to G-Format
                     </h1>
                     <span className="hidden sm:inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-cyan-500/20 text-cyan-200 border border-cyan-400/30">
                       <span className="w-1.5 h-1.5 rounded-full bg-emerald-400" />
@@ -719,7 +784,7 @@ export default function AngelPolyTagpinGumtapeTool() {
                     </span>
                   </div>
                   <p className="text-xs sm:text-sm text-slate-300 mt-0.5">
-                    Upload buyer work orders (.xlsx/.xls) — auto-detects Poly Bag, Tag Pin &amp; Gum Tape lines, computes Taka &amp; G prices, and exports 2-sheet G-Format workbooks
+                    Upload buyer work orders (.xlsx/.xls) — auto-detects Poly Bag, Tag Pin & Gum Tape lines, computes Taka & G prices, and exports 2-sheet G-Format workbooks
                   </p>
                 </div>
               </div>
@@ -853,6 +918,42 @@ export default function AngelPolyTagpinGumtapeTool() {
           <section className="bg-white rounded-2xl border border-slate-200/90 border-t-4 border-t-emerald-600 p-5 sm:p-6 shadow-xs space-y-5">
             <div className="flex flex-wrap items-end justify-between gap-4 pb-4 border-b border-slate-200/80">
               <div className="flex flex-wrap items-end gap-3">
+                {activeGroups.includes('poly') && (
+                  <>
+                    {polySamples.map((item) => (
+                      <label
+                        key={item.kind}
+                        className="flex flex-col gap-1 text-xs font-medium text-slate-600"
+                      >
+                        <span className="flex items-center gap-1.5">
+                          <span
+                            className={`px-2 py-0.5 rounded-full text-[10px] font-bold border ${GROUP_META.poly.badgeClass}`}
+                          >
+                            {item.label}
+                          </span>
+                          <span>Default sample</span>
+                        </span>
+                        <input
+                          type="text"
+                          value={item.sampleNo}
+                          placeholder={item.kind === 'gusset' ? 'POLY004706' : 'POLY004705'}
+                          onChange={(e) => handleDefaultPolySampleChange(item.kind, e.target.value)}
+                          className="w-36 px-3 py-1.5 rounded-xl font-mono text-xs bg-slate-50 border border-slate-200 focus:bg-white focus:outline-none focus:ring-2 focus:ring-cyan-500/30"
+                        />
+                      </label>
+                    ))}
+                    <button
+                      type="button"
+                      onClick={handleResetDefaultSamples}
+                      title="Reset Single & Gusset default sample numbers"
+                      className="inline-flex items-center gap-1 px-2.5 py-2 rounded-xl text-xs font-medium text-slate-600 hover:bg-slate-100 border border-slate-200 transition cursor-pointer"
+                    >
+                      <RotateCcw className="w-3.5 h-3.5" />
+                      <span>Reset defaults</span>
+                    </button>
+                  </>
+                )}
+
                 {activeGroups.map((gKey) => {
                   const meta = GROUP_META[gKey];
                   return (
@@ -861,12 +962,12 @@ export default function AngelPolyTagpinGumtapeTool() {
                         <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold border ${meta.badgeClass}`}>
                           {meta.name}
                         </span>
-                        <span>First sample no</span>
+                        <span>{gKey === 'poly' ? 'Auto-sequence override' : 'First sample no'}</span>
                       </span>
                       <input
                         type="text"
                         value={starts[gKey] || ''}
-                        placeholder={meta.placeholder}
+                        placeholder={gKey === 'poly' ? 'Optional start seed' : meta.placeholder}
                         onChange={(e) => handleStartSeedChange(gKey, e.target.value)}
                         className="w-40 px-3 py-1.5 rounded-xl font-mono text-xs bg-slate-50 border border-slate-200 focus:bg-white focus:outline-none focus:ring-2 focus:ring-cyan-500/30"
                       />
@@ -1043,7 +1144,7 @@ export default function AngelPolyTagpinGumtapeTool() {
                           {taka.toFixed(2)}
                         </td>
                         <td className="py-2 px-2.5 text-right font-mono font-bold text-emerald-700 whitespace-nowrap">
-                          {gPrice}
+                          {gPrice.toFixed(4)}
                         </td>
                         <td className="py-2 px-2.5 text-right whitespace-nowrap">
                           <div className="inline-flex items-center gap-1">
@@ -1080,7 +1181,7 @@ export default function AngelPolyTagpinGumtapeTool() {
                 </span>
               )}
               <span>
-                {rows.length} lines. G price = taka ÷ {settings.div} (per dozen for poly and tag pin, per roll for gum tape).
+                {rows.length} lines. G price = taka ÷ {settings.div} truncated to 4 decimals (per dozen for poly and tag pin, per roll for gum tape).
               </span>
             </p>
           </section>
@@ -1102,7 +1203,7 @@ export default function AngelPolyTagpinGumtapeTool() {
                   Price settings (from your PRICE sheet)
                 </h2>
                 <p className="text-[11px] text-slate-500">
-                  Thickness: {settings.thick} &bull; Rate: {settings.rate} &bull; Divisor: {settings.div}
+                  Thickness: {settings.thick} • Rate: {settings.rate} • Divisor: {settings.div}
                 </p>
               </div>
             </div>
