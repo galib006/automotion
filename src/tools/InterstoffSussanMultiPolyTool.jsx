@@ -111,7 +111,6 @@ function findPresetByMeasurement(detectedMeas, kind) {
   const sig = dimSignature(detectedMeas);
   if (!sig) return null;
 
-  // Match by poly type + numeric dimensions first (handles "48 CM X 38 CM" == "L-48 X W-38 CM")
   const byTypeAndDim = MEASUREMENT_PRESETS.find(
     (p) =>
       (!kind || p.type === kind) &&
@@ -119,7 +118,6 @@ function findPresetByMeasurement(detectedMeas, kind) {
   );
   if (byTypeAndDim) return byTypeAndDim;
 
-  // Fallback: match by numeric dimensions across any type
   return (
     MEASUREMENT_PRESETS.find(
       (p) => dimSignature(p.measurement || p.description) === sig
@@ -281,7 +279,7 @@ function sheetArr(wb, re) {
 }
 
 /**
- * Dynamically parses ALL Style + IAL rows in Single Poly sheets
+ * Dynamically parses ALL Style + IAL rows and ALL size columns (including 3XS, 2XS, 2XL, 3XL, etc.)
  */
 function parseSingle(a) {
   let dept = '';
@@ -333,10 +331,13 @@ function parseSingle(a) {
       lastStyle = '';
       for (let j = 2; j < row.length; j++) {
         const h = txt(row[j]).trim();
+        if (/total/i.test(h)) break;
         if (/measurement/i.test(h)) {
           measCol = j;
+          continue;
         }
-        if (/^(x{0,4}s|m|l|x{1,4}l|\d{1,2}y?)$/i.test(h)) {
+        // Supports 3XS, 2XS, XXS, XS, S, M, L, XL, XXL, 2XL, 3XL, 4XL, 5XL, and numeric sizes
+        if (/^((?:\d+|x{0,5})s|m|(?:\d+|x{0,5})l|\d{1,2}y?)$/i.test(h)) {
           sizes.push({ c: j, n: h.toUpperCase() });
         }
       }
@@ -1095,7 +1096,7 @@ export default function InterstoffSussanMultiPolyTool() {
               Click or drop the buyer <span className="font-mono">.xlsx</span> booking file here
             </p>
             <p className="text-xs text-slate-500 mt-1">
-              Dynamically reads all IALs & measurements from Single, Ratio, and Blister sheets
+              Dynamically reads all IALs, sizes (including 3XS), & measurements from Single, Ratio, and Blister sheets
             </p>
           </div>
 
