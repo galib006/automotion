@@ -234,6 +234,15 @@ export const INITIAL_AUTOMATIONS = [
   notes: 'Auto-detect buyer Excel, PDF, CSV, or raw text and convert into exact 23-column G-Poly.xlsx ERP format with measurement master rules.',
   path: '/tools/denim-venture-poly-erp',
   pinned: false,
+},
+{
+  id: 'auto-26',
+  menuId: 'interstoff',
+  title: "Reitmen's Poly",
+  category: 'Poly',
+  notes: 'Auto-detect buyer Excel, PDF, ',
+  path: '/tools/interstoff-reitmens-poly',
+  pinned: false,
 }
 ];
 
