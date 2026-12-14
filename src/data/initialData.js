@@ -235,15 +235,16 @@ export const INITIAL_AUTOMATIONS = [
   path: '/tools/denim-venture-poly-erp',
   pinned: false,
 },
-{
-  id: 'auto-26',
-  menuId: 'interstoff',
-  title: "Reitmen's Poly",
-  category: 'Poly',
-  notes: 'Auto-detect buyer Excel, PDF, ',
-  path: '/tools/interstoff-reitmens-poly',
-  pinned: false,
-}
+  {
+    id: 'auto-27',
+    menuId: 'interstoff',
+    title: 'Interstoff Reitmans Polybag Automation',
+    category: 'Polybag & ERP Booking',
+    notes: 'Multi-format (Excel/PDF/OCR) polybag order parser with auto 12-sample sequence (POLY004768–POLY004779), IAL/TPO manager, and 23-column ERP Excel export.',
+    path: '/tools/interstoff-reitmens-poly',
+    pinned: false,
+  },
+
 ];
 
 export const COLOR_MAP = {
