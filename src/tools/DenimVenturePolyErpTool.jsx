@@ -15,6 +15,7 @@ import {
   CheckCircle2,
   AlertTriangle,
   XCircle,
+  Hash,
 } from 'lucide-react';
 
 // Configure PDF.js worker using the installed pdfjs-dist package
@@ -30,8 +31,12 @@ const DEFAULT_MEASUREMENTS = [
   { measurement: 'PE Poly (L-72 × W-38) CM', sampleNo: 'POLY004767', price: 0 },
 ];
 
+const DEFAULT_SAMPLE_START = 'POLY004780';
+const DEFAULT_SAMPLE_COUNT = 20;
+
 const PARTY_NAME = "DENIM VENTURE & FASHION INT'L";
 const STORAGE_KEY_RULES = 'dvfi_poly_master_rules_v1';
+const STORAGE_KEY_SEQ = 'dvfi_poly_sample_seq_v1';
 
 // Exact 23-column schema matching G-Poly.xlsx Sheet1 (including duplicate 'Price' header)
 const G_POLY_COLUMNS = [
@@ -84,6 +89,36 @@ const G_POLY_SHEET2_HEADERS = [
   'KeyEntryName9',
 ];
 
+function formatQtyByMode(exactVal, mode = 'nearest') {
+  const num = Number(exactVal);
+  if (isNaN(num)) return 0;
+  if (mode === 'actual') {
+    return Math.round(num * 10000) / 10000;
+  }
+  if (mode === 'rounded') {
+    return Math.ceil(num - 1e-9);
+  }
+  // 'nearest' (default)
+  return Math.round(num);
+}
+
+function generateSamplePool(startCode = DEFAULT_SAMPLE_START, count = DEFAULT_SAMPLE_COUNT) {
+  const clean = String(startCode || DEFAULT_SAMPLE_START).trim().toUpperCase();
+  const safeCount = Math.max(1, Math.min(100, Number(count) || DEFAULT_SAMPLE_COUNT));
+  const match = clean.match(/^(.*?)(\d+)$/);
+  if (!match) {
+    return Array.from({ length: safeCount }, (_, i) => `${clean}${i + 1}`);
+  }
+  const prefix = match[1];
+  const numPart = match[2];
+  const width = numPart.length;
+  const startNum = parseInt(numPart, 10);
+  return Array.from({ length: safeCount }, (_, i) => {
+    const nextNum = String(startNum + i).padStart(width, '0');
+    return `${prefix}${nextNum}`;
+  });
+}
+
 function loadRulesFromStorage() {
   try {
     const raw = localStorage.getItem(STORAGE_KEY_RULES);
@@ -95,6 +130,24 @@ function loadRulesFromStorage() {
     // Fallback to defaults
   }
   return JSON.parse(JSON.stringify(DEFAULT_MEASUREMENTS));
+}
+
+function loadSeqConfigFromStorage() {
+  try {
+    const raw = localStorage.getItem(STORAGE_KEY_SEQ);
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      if (parsed && typeof parsed.startSample === 'string') {
+        return {
+          startSample: parsed.startSample || DEFAULT_SAMPLE_START,
+          count: Number(parsed.count) || DEFAULT_SAMPLE_COUNT,
+        };
+      }
+    }
+  } catch (_) {
+    // Fallback to defaults
+  }
+  return { startSample: DEFAULT_SAMPLE_START, count: DEFAULT_SAMPLE_COUNT };
 }
 
 function normalizeMeasurementString(raw) {
@@ -309,7 +362,6 @@ function parseValidGarmentSize(rawVal) {
     return '';
   }
 
-  // Support "all size" / "all sizes" / "assorted" / "free size"
   if (/^(ALL\s*SIZES?|ASSORT(?:ED)?|FREE\s*SIZE|ONE\s*SIZE|OS)$/i.test(upper)) {
     return upper;
   }
@@ -338,7 +390,7 @@ function parseValidGarmentSize(rawVal) {
 function looksLikeMeasurement(str) {
   const s = String(str ?? '').trim();
   if (!s) return false;
-  return /(?:length|width|pe\s*poly|pp\s*poly|bopp|blister|l\s*[-:]?\s*\d+|\d+(?:\.\d+)?\s*(?:\+\s*\d+(?:\.\d+)?)?\s*[x×*]\s*\d+(?:\.\d+)?)/i.test(
+  return /(?:(?:length|l)\s*[-:]?\s*\d+(?:\.\d+)?(?:\s*(?:cm|m|mm|in))?(?:\s*\+\s*\d+(?:\.\d+)?(?:\s*(?:cm|m|mm|in))?)?\s*[x×*]\s*(?:width|w)\s*[-:]?\s*\d+(?:\.\d+)?|\d+(?:\.\d+)?(?:\s*\+\s*\d+(?:\.\d+)?)?\s*[x×*]\s*\d+(?:\.\d+)?\s*(?:cm|m|mm|in)?)/i.test(
     s
   );
 }
@@ -379,7 +431,7 @@ function extractMetadataFromMatrix(matrix, sourceName = '') {
     if (!rowJoined) continue;
 
     const buyerMatch = rowJoined.match(
-      /BUYER\s*(?:NAME)?\s*[:\-]\s*([A-Z0-9 &'.,-]+?)(?:\s{2,}|DATE|PI|ADDRESS|STYLE|$)/i
+      /BUYER\s*(?:NAME)?\s*[:\-]\s*([A-Z0-9 &'.,-]+?)(?:\s{2,}|\bDATE\b|\bPI\b|\bADDRESS\b|\bSTYLE\b|$)/i
     );
     if (buyerMatch && !buyerName) {
       buyerName = buyerMatch[1].trim();
@@ -398,6 +450,10 @@ function extractMetadataFromMatrix(matrix, sourceName = '') {
 
 export default function MaDenimVenturePolyErpTool() {
   const [measurementRules, setMeasurementRules] = useState(loadRulesFromStorage);
+  const [seqConfig, setSeqConfig] = useState(loadSeqConfigFromStorage);
+  const [rowMode, setRowMode] = useState('individual'); // 'individual' (default) | 'merge'
+  const [roundingMode, setRoundingMode] = useState('nearest'); // 'nearest' (default) | 'rounded' | 'actual'
+
   const [rows, setRows] = useState([]);
   const [columnWidths, setColumnWidths] = useState(() => G_POLY_COLUMNS.map((c) => c.width));
   const [detectedMeta, setDetectedMeta] = useState({ fileNames: [], buyer: '—', ref: '—' });
@@ -421,6 +477,11 @@ export default function MaDenimVenturePolyErpTool() {
 
   const fileInputRef = useRef(null);
 
+  const samplePool = useMemo(
+    () => generateSamplePool(seqConfig.startSample, seqConfig.count),
+    [seqConfig.startSample, seqConfig.count]
+  );
+
   const showToast = (message, type = 'info') => {
     const id = `${Date.now()}_${Math.random()}`;
     setToasts((prev) => [...prev, { id, message, type }]);
@@ -436,6 +497,14 @@ export default function MaDenimVenturePolyErpTool() {
       // Ignore sandbox storage error
     }
   }, [measurementRules]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(STORAGE_KEY_SEQ, JSON.stringify(seqConfig));
+    } catch (_) {
+      // Ignore sandbox storage error
+    }
+  }, [seqConfig]);
 
   const makeEmptyRow = (overrides = {}, usePartyCustomer = fillPartyCustomer) => ({
     id:
@@ -462,40 +531,94 @@ export default function MaDenimVenturePolyErpTool() {
     KeyEntry8: '',
     KeyEntry9: '',
     BreakDownQTY: 0,
+    _rawExactQty: 0,
     Base: 'PC',
     PriceValue: 0,
     PriceUnit: '/DZ',
     ...overrides,
   });
 
-  // Consolidate rows sharing identical measurement + size + style/buyer (e.g. multiple "all size" rows of same dimension)
-  const consolidateExtractedRows = (rawList) => {
-    const grouped = new Map();
-    for (const item of rawList) {
-      const key = [
-        canonicalMeasureKey(item.KeyEntry9),
-        String(item.KeyEntry6 || '').trim().toUpperCase(),
-        String(item.KeyEntry1 || '').trim().toUpperCase(),
-        String(item.BuyerName || '').trim().toUpperCase(),
-      ].join('||');
+  // Apply Row Mode ('individual' vs 'merge') and Rounding Mode ('nearest' | 'rounded' | 'actual')
+  const shapeRowsByOptions = (
+    rawList,
+    mode = rowMode,
+    roundMode = roundingMode,
+    activeRules = measurementRules,
+    activeSeq = seqConfig,
+    forceOverwriteUnruled = false
+  ) => {
+    let workingList = rawList.map((item) => {
+      const exact =
+        item._rawExactQty !== undefined && item._rawExactQty !== null
+          ? Number(item._rawExactQty)
+          : Number(item.BreakDownQTY || 0);
+      return {
+        ...item,
+        _rawExactQty: exact,
+      };
+    });
 
-      if (!grouped.has(key)) {
-        grouped.set(key, {
-          ...item,
-          _rawExactQty: Number(item._rawExactQty ?? item.BreakDownQTY ?? 0),
-        });
-      } else {
-        const existing = grouped.get(key);
-        existing._rawExactQty += Number(item._rawExactQty ?? item.BreakDownQTY ?? 0);
-        if (!existing.SampleNo && item.SampleNo) existing.SampleNo = item.SampleNo;
-        if (!existing.PriceValue && item.PriceValue) existing.PriceValue = item.PriceValue;
+    if (mode === 'merge') {
+      const grouped = new Map();
+      for (const item of workingList) {
+        const key = [
+          canonicalMeasureKey(item.KeyEntry9),
+          String(item.KeyEntry6 || '').trim().toUpperCase(),
+          String(item.KeyEntry1 || '').trim().toUpperCase(),
+          String(item.BuyerName || '').trim().toUpperCase(),
+        ].join('||');
+
+        if (!grouped.has(key)) {
+          grouped.set(key, {
+            ...item,
+            _rawExactQty: Number(item._rawExactQty || 0),
+          });
+        } else {
+          const existing = grouped.get(key);
+          existing._rawExactQty += Number(item._rawExactQty || 0);
+          if (!existing.SampleNo && item.SampleNo) existing.SampleNo = item.SampleNo;
+          if (!existing.PriceValue && item.PriceValue) existing.PriceValue = item.PriceValue;
+        }
       }
+      workingList = Array.from(grouped.values());
     }
 
-    return Array.from(grouped.values()).map(({ _rawExactQty, ...rest }) => ({
-      ...rest,
-      BreakDownQTY: Math.ceil(_rawExactQty - 1e-9),
-    }));
+    // Assign SampleNo: Master Rule first, then sequential auto-pool for unmatched measurements
+    const pool = generateSamplePool(activeSeq.startSample, activeSeq.count);
+    const usedSamples = new Set(
+      activeRules.map((r) => String(r.sampleNo || '').trim().toUpperCase()).filter(Boolean)
+    );
+    const availablePool = pool.filter((code) => !usedSamples.has(code.toUpperCase()));
+
+    const descToAutoSample = new Map();
+    let poolCursor = 0;
+
+    return workingList.map((r) => {
+      const desc = (r.KeyEntry9 || '').trim();
+      const matchedRule = findRuleInList(activeRules, desc);
+      let sampleNo = r.SampleNo || '';
+      let priceVal = Number(r.PriceValue ?? 0);
+
+      if (matchedRule && matchedRule.sampleNo) {
+        sampleNo = matchedRule.sampleNo;
+        priceVal = Number(matchedRule.price ?? priceVal);
+      } else if (forceOverwriteUnruled || !sampleNo || String(sampleNo).trim().length === 0) {
+        const canon = canonicalMeasureKey(desc) || desc.toLowerCase();
+        if (!descToAutoSample.has(canon)) {
+          const nextCode = availablePool[poolCursor] || '';
+          if (nextCode) poolCursor += 1;
+          descToAutoSample.set(canon, nextCode);
+        }
+        sampleNo = descToAutoSample.get(canon) || '';
+      }
+
+      return {
+        ...r,
+        SampleNo: sampleNo,
+        PriceValue: priceVal,
+        BreakDownQTY: formatQtyByMode(r._rawExactQty, roundMode),
+      };
+    });
   };
 
   // STRATEGY A: Header-Guided Vertical Booking Table Extraction
@@ -697,7 +820,6 @@ export default function MaDenimVenturePolyErpTool() {
           KeyEntry1: rowStyle,
           KeyEntry6: validSize,
           KeyEntry9: normalizedDesc,
-          BreakDownQTY: Math.ceil(exactQty - 1e-9),
           _rawExactQty: exactQty,
           Base: 'PC',
           PriceValue: matchedRule ? Number(matchedRule.price || 0) : 0,
@@ -706,7 +828,7 @@ export default function MaDenimVenturePolyErpTool() {
       );
     }
 
-    return consolidateExtractedRows(extracted);
+    return extracted;
   };
 
   // STRATEGY B: Horizontal Size-Matrix Sheet Fallback
@@ -771,7 +893,7 @@ export default function MaDenimVenturePolyErpTool() {
             KeyEntry1: meta.styleRef,
             KeyEntry6: size,
             KeyEntry9: normalizedDesc,
-            BreakDownQTY: Math.ceil(qty - 1e-9),
+            _rawExactQty: qty,
             Base: 'PC',
             PriceValue: matchedRule ? Number(matchedRule.price || 0) : 0,
             PriceUnit: '/DZ',
@@ -814,7 +936,6 @@ export default function MaDenimVenturePolyErpTool() {
 
       if (!rawMeasure) continue;
 
-      // Check for multi-word "all size" / "free size" before tokenizing
       let sizeToken = '';
       const multiWordSizeMatch = remainderText.match(
         /\b(all\s*sizes?|assorted|free\s*size|one\s*size)\b/i
@@ -861,7 +982,6 @@ export default function MaDenimVenturePolyErpTool() {
             KeyEntry1: meta.styleRef,
             KeyEntry6: sizeToken,
             KeyEntry9: normalizedDesc,
-            BreakDownQTY: Math.ceil(qtyNum - 1e-9),
             _rawExactQty: qtyNum,
             Base: 'PC',
             PriceValue: matchedRule ? Number(matchedRule.price || 0) : 0,
@@ -871,7 +991,7 @@ export default function MaDenimVenturePolyErpTool() {
       }
     }
 
-    return consolidateExtractedRows(extracted);
+    return extracted;
   };
 
   const parseMatrixToRows = (matrix, sourceName = '', activeRules = measurementRules) => {
@@ -943,7 +1063,6 @@ export default function MaDenimVenturePolyErpTool() {
 
           for (const sheetName of prioritizedSheets) {
             const isBookingSheet = /booking|poly|order|summary/i.test(sheetName);
-            // Skip secondary raw assortment/breakdown sheets once a primary booking sheet is parsed
             if (hasPrimaryBookingSheet && !isBookingSheet && fileRowsCount > 0) {
               continue;
             }
@@ -1047,25 +1166,33 @@ export default function MaDenimVenturePolyErpTool() {
     }
 
     if (allNewRows.length > 0) {
+      const shapedRows = shapeRowsByOptions(
+        allNewRows,
+        rowMode,
+        roundingMode,
+        measurementRules,
+        seqConfig,
+        false
+      );
       const nextMeta = {
         fileNames: names,
         buyer: lastBuyer,
         ref: lastRef,
       };
-      setRows(allNewRows);
+      setRows(shapedRows);
       setDetectedMeta(nextMeta);
       setIsFileNameManuallyEdited(false);
-      setExportFileName(getDefaultExportFileName(allNewRows, nextMeta));
+      setExportFileName(getDefaultExportFileName(shapedRows, nextMeta));
 
-      const uniqueDescs = new Set(allNewRows.map((r) => r.KeyEntry9)).size;
-      const sumQty = allNewRows.reduce((s, r) => s + Number(r.BreakDownQTY || 0), 0);
+      const uniqueDescs = new Set(shapedRows.map((r) => r.KeyEntry9)).size;
+      const sumQty = shapedRows.reduce((s, r) => s + Number(r.BreakDownQTY || 0), 0);
       setDiagnostic({
         status: 'success',
-        title: `Detected ${allNewRows.length} rows across ${uniqueDescs} measurement(s) from ${detectedSources.join(', ')}`,
+        title: `Detected ${shapedRows.length} rows across ${uniqueDescs} measurement(s) from ${detectedSources.join(', ')}`,
         detail: `Style/Ref: ${lastRef} | Buyer: ${lastBuyer} | Total QTY: ${sumQty.toLocaleString()}`,
         previewText: '',
       });
-      showToast(`Detected ${allNewRows.length} booking line items!`, 'success');
+      showToast(`Detected ${shapedRows.length} booking line items!`, 'success');
     } else {
       setDiagnostic({
         status: 'warning',
@@ -1083,25 +1210,33 @@ export default function MaDenimVenturePolyErpTool() {
     const matrix = text.split(/\r?\n/).map((line) => line.split(/\t|\s{2,}/));
     const parsed = parseMatrixToRows(matrix, 'Pasted_Text');
     if (parsed.rows.length > 0) {
+      const shapedRows = shapeRowsByOptions(
+        parsed.rows,
+        rowMode,
+        roundingMode,
+        measurementRules,
+        seqConfig,
+        false
+      );
       const nextMeta = {
         fileNames: ['Pasted Buyer Text'],
         buyer: parsed.buyer,
         ref: parsed.ref,
       };
-      setRows(parsed.rows);
+      setRows(shapedRows);
       setDetectedMeta(nextMeta);
       setIsFileNameManuallyEdited(false);
-      setExportFileName(getDefaultExportFileName(parsed.rows, nextMeta));
+      setExportFileName(getDefaultExportFileName(shapedRows, nextMeta));
 
-      const uniqueDescs = new Set(parsed.rows.map((r) => r.KeyEntry9)).size;
-      const sumQty = parsed.rows.reduce((s, r) => s + Number(r.BreakDownQTY || 0), 0);
+      const uniqueDescs = new Set(shapedRows.map((r) => r.KeyEntry9)).size;
+      const sumQty = shapedRows.reduce((s, r) => s + Number(r.BreakDownQTY || 0), 0);
       setDiagnostic({
         status: 'success',
-        title: `Detected ${parsed.rows.length} rows across ${uniqueDescs} measurement(s) from Pasted Text (${parsed.strategyUsed})`,
+        title: `Detected ${shapedRows.length} rows across ${uniqueDescs} measurement(s) from Pasted Text (${parsed.strategyUsed})`,
         detail: `Style/Ref: ${parsed.ref} | Buyer: ${parsed.buyer} | Total QTY: ${sumQty.toLocaleString()}`,
         previewText: '',
       });
-      showToast(`Parsed ${parsed.rows.length} rows from pasted text`, 'success');
+      showToast(`Parsed ${shapedRows.length} rows from pasted text`, 'success');
     } else {
       setDiagnostic({
         status: 'warning',
@@ -1112,6 +1247,41 @@ export default function MaDenimVenturePolyErpTool() {
       });
       showToast('Could not detect measurement & quantity rows in pasted text.', 'warning');
     }
+  };
+
+  const handleRowModeChange = (nextMode) => {
+    setRowMode(nextMode);
+    if (rows.length > 0) {
+      setRows((prev) =>
+        shapeRowsByOptions(prev, nextMode, roundingMode, measurementRules, seqConfig, false)
+      );
+    }
+  };
+
+  const handleRoundingModeChange = (nextRounding) => {
+    setRoundingMode(nextRounding);
+    if (rows.length > 0) {
+      setRows((prev) =>
+        shapeRowsByOptions(prev, rowMode, nextRounding, measurementRules, seqConfig, false)
+      );
+    }
+  };
+
+  const handleReapplySampleSequence = () => {
+    if (rows.length === 0) {
+      showToast(
+        `Sample pool updated: ${samplePool[0]} → ${samplePool[samplePool.length - 1]}`,
+        'info'
+      );
+      return;
+    }
+    setRows((prev) =>
+      shapeRowsByOptions(prev, rowMode, roundingMode, measurementRules, seqConfig, true)
+    );
+    showToast(
+      `Re-assigned auto samples starting from ${seqConfig.startSample.toUpperCase()}!`,
+      'success'
+    );
   };
 
   // Group unique descriptions (KeyEntry9) for Summary & Bulk Sync
@@ -1135,18 +1305,22 @@ export default function MaDenimVenturePolyErpTool() {
       if (!g.sampleNo && row.SampleNo) g.sampleNo = row.SampleNo;
       g.rowIndices.push(idx);
     });
-    return Array.from(map.values());
-  }, [rows]);
+    return Array.from(map.values()).map((g) => ({
+      ...g,
+      totalQty:
+        roundingMode === 'actual' ? Math.round(g.totalQty * 10000) / 10000 : g.totalQty,
+    }));
+  }, [rows, roundingMode]);
 
   const unmatchedCount = useMemo(
     () => uniqueGroups.filter((g) => !(g.sampleNo && g.sampleNo.trim().length > 0)).length,
     [uniqueGroups]
   );
 
-  const totalQty = useMemo(
-    () => rows.reduce((sum, r) => sum + Number(r.BreakDownQTY || 0), 0),
-    [rows]
-  );
+  const totalQty = useMemo(() => {
+    const sum = rows.reduce((acc, r) => acc + Number(r.BreakDownQTY || 0), 0);
+    return roundingMode === 'actual' ? Math.round(sum * 10000) / 10000 : sum;
+  }, [rows, roundingMode]);
 
   const handleGroupDescChange = (prevDesc, newDesc) => {
     setRows((prev) =>
@@ -1213,9 +1387,11 @@ export default function MaDenimVenturePolyErpTool() {
   const handleCellChange = (rowIndex, key, value, isNumber) => {
     setRows((prev) => {
       const next = [...prev];
+      const parsedNum = parseFloat(value) || 0;
       next[rowIndex] = {
         ...next[rowIndex],
-        [key]: isNumber ? parseFloat(value) || 0 : value,
+        [key]: isNumber ? parsedNum : value,
+        ...(key === 'BreakDownQTY' ? { _rawExactQty: parsedNum } : {}),
       };
       if (key === 'KeyEntry1' && !isFileNameManuallyEdited) {
         setExportFileName(getDefaultExportFileName(next, detectedMeta));
@@ -1324,7 +1500,7 @@ export default function MaDenimVenturePolyErpTool() {
       const qtyCellRef = XLSX.utils.encode_cell({ r: excelRowIdx, c: 19 }); // BreakDownQTY
       if (ws1[qtyCellRef]) {
         ws1[qtyCellRef].t = 'n';
-        ws1[qtyCellRef].z = '0';
+        ws1[qtyCellRef].z = roundingMode === 'actual' ? '0.####' : '0';
       }
     }
 
@@ -1372,7 +1548,6 @@ export default function MaDenimVenturePolyErpTool() {
 
     setMeasurementRules(nextRules);
 
-    // Re-apply to currently loaded rows
     setRows((prev) =>
       prev.map((r) => {
         const rule = findRuleInList(nextRules, r.KeyEntry9);
@@ -1651,7 +1826,7 @@ export default function MaDenimVenturePolyErpTool() {
               </div>
             )}
 
-            <div className="flex flex-wrap items-center justify-between gap-2 mb-3.5">
+            <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
               <div>
                 <h2 className="text-sm font-semibold text-slate-900 flex items-center gap-2">
                   <span className="w-6 h-6 rounded-lg bg-indigo-50 text-indigo-600 flex items-center justify-center text-xs font-bold font-mono">
@@ -1660,8 +1835,11 @@ export default function MaDenimVenturePolyErpTool() {
                   Unique Description Summary — Sample No & Price Assignment
                 </h2>
                 <p className="text-xs text-slate-500 mt-0.5">
-                  Auto-matched from your Measurement Master Rules. Edit Sample No or Price here to
-                  sync all rows instantly.
+                  Matched from Master Rules first; new measurements auto-fill sequentially from{' '}
+                  <span className="font-mono font-semibold text-indigo-600">
+                    {seqConfig.startSample}
+                  </span>
+                  . Edit any Sample No or Price directly.
                 </p>
               </div>
 
@@ -1679,10 +1857,61 @@ export default function MaDenimVenturePolyErpTool() {
                     }`}
                   />
                   {unmatchedCount === 0
-                    ? `${uniqueGroups.length} Unique Descriptions Matched`
+                    ? `${uniqueGroups.length} Unique Descriptions Assigned`
                     : `${unmatchedCount} Need Sample No`}
                 </div>
               )}
+            </div>
+
+            {/* Editable Auto-Sample Sequence Bar */}
+            <div className="mb-3 px-3 py-2 rounded-xl bg-indigo-50/70 border border-indigo-200/80 flex flex-wrap items-center justify-between gap-2 text-xs">
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="inline-flex items-center gap-1 font-semibold text-indigo-900">
+                  <Hash className="w-3.5 h-3.5 text-indigo-600" />
+                  Auto-Sample Pool:
+                </span>
+                <label className="inline-flex items-center gap-1 text-slate-600">
+                  Start:
+                  <input
+                    type="text"
+                    value={seqConfig.startSample}
+                    onChange={(e) =>
+                      setSeqConfig((prev) => ({
+                        ...prev,
+                        startSample: e.target.value.toUpperCase(),
+                      }))
+                    }
+                    className="w-28 rounded-lg bg-white border border-indigo-200 px-2 py-1 text-xs font-mono font-semibold uppercase text-slate-900 focus:outline-none focus:ring-2 focus:ring-indigo-500/30"
+                  />
+                </label>
+                <label className="inline-flex items-center gap-1 text-slate-600">
+                  Count:
+                  <input
+                    type="number"
+                    min="1"
+                    max="100"
+                    value={seqConfig.count}
+                    onChange={(e) =>
+                      setSeqConfig((prev) => ({
+                        ...prev,
+                        count: Math.max(1, Math.min(100, parseInt(e.target.value, 10) || 1)),
+                      }))
+                    }
+                    className="w-16 rounded-lg bg-white border border-indigo-200 px-2 py-1 text-xs font-mono text-center text-slate-900 focus:outline-none focus:ring-2 focus:ring-indigo-500/30"
+                  />
+                </label>
+                <span className="font-mono text-[11px] text-indigo-700 bg-white/80 px-2 py-0.5 rounded border border-indigo-100">
+                  {samplePool[0]} → {samplePool[samplePool.length - 1]}
+                </span>
+              </div>
+
+              <button
+                type="button"
+                onClick={handleReapplySampleSequence}
+                className="px-2.5 py-1 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-[11px] font-semibold transition cursor-pointer"
+              >
+                Re-Apply Sequence
+              </button>
             </div>
 
             <div className="flex-1 overflow-x-auto border border-slate-200 rounded-xl">
@@ -1702,7 +1931,8 @@ export default function MaDenimVenturePolyErpTool() {
                     <tr>
                       <td colSpan={6} className="py-10 text-center text-slate-400">
                         Upload a buyer file (Excel, PDF, CSV) or paste raw text to auto-detect
-                        unique measurements.
+                        unique measurements & auto-place samples ({samplePool[0]} –{' '}
+                        {samplePool[samplePool.length - 1]}).
                       </td>
                     </tr>
                   ) : (
@@ -1801,6 +2031,70 @@ export default function MaDenimVenturePolyErpTool() {
               <span className="px-2.5 py-0.5 rounded-full text-xs font-mono font-medium bg-slate-200/70 text-slate-700">
                 {rows.length} rows × 23 cols
               </span>
+
+              {/* Individual / Merge Selector (Default: Individual) */}
+              <div className="inline-flex items-center rounded-xl bg-white border border-slate-200 p-0.5 text-xs">
+                <button
+                  type="button"
+                  onClick={() => handleRowModeChange('individual')}
+                  className={`px-2.5 py-1 rounded-lg font-medium transition cursor-pointer ${
+                    rowMode === 'individual'
+                      ? 'bg-indigo-600 text-white shadow-2xs'
+                      : 'text-slate-600 hover:text-slate-900'
+                  }`}
+                >
+                  Individual
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleRowModeChange('merge')}
+                  className={`px-2.5 py-1 rounded-lg font-medium transition cursor-pointer ${
+                    rowMode === 'merge'
+                      ? 'bg-indigo-600 text-white shadow-2xs'
+                      : 'text-slate-600 hover:text-slate-900'
+                  }`}
+                >
+                  Merge
+                </button>
+              </div>
+
+              {/* Nearest / Rounded / Actual Selector (Default: Nearest) */}
+              <div className="inline-flex items-center rounded-xl bg-white border border-slate-200 p-0.5 text-xs">
+                <button
+                  type="button"
+                  onClick={() => handleRoundingModeChange('nearest')}
+                  className={`px-2.5 py-1 rounded-lg font-medium transition cursor-pointer ${
+                    roundingMode === 'nearest'
+                      ? 'bg-emerald-600 text-white shadow-2xs'
+                      : 'text-slate-600 hover:text-slate-900'
+                  }`}
+                >
+                  Nearest
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleRoundingModeChange('rounded')}
+                  className={`px-2.5 py-1 rounded-lg font-medium transition cursor-pointer ${
+                    roundingMode === 'rounded'
+                      ? 'bg-emerald-600 text-white shadow-2xs'
+                      : 'text-slate-600 hover:text-slate-900'
+                  }`}
+                >
+                  Rounded
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleRoundingModeChange('actual')}
+                  className={`px-2.5 py-1 rounded-lg font-medium transition cursor-pointer ${
+                    roundingMode === 'actual'
+                      ? 'bg-emerald-600 text-white shadow-2xs'
+                      : 'text-slate-600 hover:text-slate-900'
+                  }`}
+                >
+                  Actual
+                </button>
+              </div>
+
               <label className="inline-flex items-center gap-1.5 text-xs text-slate-600 bg-white px-2.5 py-1 rounded-xl border border-slate-200 cursor-pointer select-none">
                 <input
                   type="checkbox"
@@ -1859,8 +2153,9 @@ export default function MaDenimVenturePolyErpTool() {
 
           <div className="px-5 py-1.5 bg-indigo-50/50 border-b border-slate-200/80 flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-600">
             <span>
-              Tip: Click any cell to edit inline. Drag the right edge of any column header to
-              resize column width.
+              Mode: <strong className="capitalize">{rowMode}</strong> (no summing of same
+              measurement in Individual) • QTY: <strong className="capitalize">{roundingMode}</strong>.
+              Drag column borders to resize.
             </span>
             <span className="font-mono text-slate-500">
               Export Format: Sheet1 (Row 1 Headers, Row 2 Spacer, Row 3+ Data) + Sheet2
@@ -2051,7 +2346,7 @@ export default function MaDenimVenturePolyErpTool() {
               </div>
             </form>
 
-            <div className="flex-1 overflow-y-auto p-4">
+            <div className="flex-1 overflow-y-auto p-4 space-y-4">
               <table className="w-full text-left border-collapse text-xs">
                 <thead>
                   <tr className="bg-slate-50/90 border-b border-slate-200 text-slate-500 uppercase text-[11px]">
@@ -2086,6 +2381,22 @@ export default function MaDenimVenturePolyErpTool() {
                   ))}
                 </tbody>
               </table>
+
+              <div className="rounded-xl bg-slate-50 border border-slate-200 p-3">
+                <div className="text-[11px] font-semibold uppercase tracking-wider text-slate-500 mb-2">
+                  Active Auto-Placement Sample Pool ({samplePool.length} Samples)
+                </div>
+                <div className="flex flex-wrap gap-1.5">
+                  {samplePool.map((code) => (
+                    <span
+                      key={code}
+                      className="px-2 py-0.5 rounded-md bg-white border border-slate-200 font-mono text-[11px] text-slate-700"
+                    >
+                      {code}
+                    </span>
+                  ))}
+                </div>
+              </div>
             </div>
           </div>
         </div>
