@@ -357,9 +357,16 @@ function parseValidGarmentSize(rawVal) {
     upper === 'N/A' ||
     upper === '-' ||
     upper === 'O/Q' ||
-    upper === 'EXCESS'
+    upper === 'EXCESS' ||
+    upper.startsWith('TOTAL ') ||
+    upper.startsWith('SUBTTL')
   ) {
     return '';
+  }
+
+  // Ratio size strings like "44(2) 46(3) 48(3) 50(3) 52(2)"
+  if (/\d{1,2}\s*\(\s*\d{1,2}\s*\)/.test(str)) {
+    return str;
   }
 
   if (/^(ALL\s*SIZES?|ASSORT(?:ED)?|FREE\s*SIZE|ONE\s*SIZE|OS)$/i.test(upper)) {
@@ -417,7 +424,7 @@ function extractMetadataFromMatrix(matrix, sourceName = '') {
   let buyerName = '';
   let styleRef = '';
 
-  const fileRefMatch = sourceName.match(/(?:FOR[_\s-]*)([A-Z0-9-]{3,15})/i);
+  const fileRefMatch = sourceName.match(/(?:FOR[_\s-]*|BOOKING[_\s-]*)([A-Z0-9-]{3,15})/i);
   if (fileRefMatch) {
     styleRef = fileRefMatch[1].replace(/^_+/, '').toUpperCase();
   }
@@ -431,7 +438,7 @@ function extractMetadataFromMatrix(matrix, sourceName = '') {
     if (!rowJoined) continue;
 
     const buyerMatch = rowJoined.match(
-      /BUYER\s*(?:NAME)?\s*[:\-]\s*([A-Z0-9 &'.,-]+?)(?:\s{2,}|\bDATE\b|\bPI\b|\bADDRESS\b|\bSTYLE\b|$)/i
+      /BUYER\s*(?:NAME)?\s*[:\-]\s*([A-Z0-9 &'.,-]+?)(?:\s{2,}|\bDATE\b|\bPI\b|\bADDRESS\b|\bSTYLE\b|\bTO:\b|$)/i
     );
     if (buyerMatch && !buyerName) {
       buyerName = buyerMatch[1].trim();
@@ -440,8 +447,19 @@ function extractMetadataFromMatrix(matrix, sourceName = '') {
     const styleMatch = rowJoined.match(
       /(?:POLY\s*BOOKING\s*FOR\s*[_:\-\s]*|STYLE\s*(?:NO|REF|NAME)?\s*[:\-]\s*|ORDER\s*(?:NO|REF)?\s*[:\-]\s*)([A-Z0-9-]{3,20})/i
     );
-    if (styleMatch) {
+    if (styleMatch && !/^\d{1,2}[\/-]\d{1,2}/.test(styleMatch[1])) {
       styleRef = styleMatch[1].replace(/^_+/, '').trim().toUpperCase();
+    }
+  }
+
+  // Fallback: single style number in column A (e.g. A11 = 3104) when labeled STLYLE / STYLE
+  if (!styleRef) {
+    for (let r = 8; r < Math.min(matrix.length, 25); r++) {
+      const aVal = String(matrix[r]?.[0] ?? '').trim();
+      if (/^[A-Z0-9-]{3,15}$/i.test(aVal) && !/^(STLYLE|STYLE|PACK|SIZE|TOTAL)$/i.test(aVal)) {
+        styleRef = aVal.toUpperCase();
+        break;
+      }
     }
   }
 
@@ -670,57 +688,90 @@ export default function MaDenimVenturePolyErpTool() {
       styleCol: -1,
     };
 
+    // Scan up to 45 rows; support multi-row headers (e.g., Row 9 has SIZE / ORDER QTY / POLY BAG, Row 10 has DIMENSION / PCS/POLY / POLY b QTY)
     for (let r = 0; r < Math.min(matrix.length, 45); r++) {
-      const row = matrix[r] || [];
-      const lowerCells = row.map((c) => String(c ?? '').toLowerCase().replace(/\s+/g, ' ').trim());
+      const rowA = matrix[r] || [];
+      const rowB = matrix[r + 1] || [];
+      const lowerA = rowA.map((c) => String(c ?? '').toLowerCase().replace(/\s+/g, ' ').trim());
+      const lowerB = rowB.map((c) => String(c ?? '').toLowerCase().replace(/\s+/g, ' ').trim());
 
-      const sIdx = lowerCells.findIndex(
-        (c) => c === 'size' || c === 'sizes' || c === 'sz' || c.includes('garment size') || c === 'keyentry6'
+      const maxCols = Math.max(lowerA.length, lowerB.length);
+      const combined = Array.from({ length: maxCols }, (_, i) =>
+        [lowerA[i] || '', lowerB[i] || ''].filter(Boolean).join(' ').trim()
       );
-      const mIdx = lowerCells.findIndex(
+
+      const sIdx = combined.findIndex(
+        (c) =>
+          c === 'size' ||
+          c === 'sizes' ||
+          c === 'sz' ||
+          c.includes('garment size') ||
+          c === 'keyentry6'
+      );
+      const mIdx = combined.findIndex(
         (c) =>
           c.includes('measurement') ||
           c.includes('dimension') ||
           c.includes('size spec') ||
           c.includes('poly size')
       );
-      const dIdx = lowerCells.findIndex(
+      const dIdx = combined.findIndex(
         (c) =>
           c === 'description' ||
           c === 'item' ||
           c === 'particulars' ||
           c.includes('poly description')
       );
-      const orderIdx = lowerCells.findIndex(
+
+      // Explicit poly / booking qty takes top priority (e.g., "POLY b QTY", "POLY QTY", "BOOKING QTY")
+      const polyBookingIdx = combined.findIndex(
         (c) =>
-          c === 'order' ||
-          c.includes('order qty') ||
+          c.includes('poly b qty') ||
+          c.includes('poly qty') ||
           c.includes('booking qty') ||
-          c.includes('breakdownqty') ||
-          c === 'poly qty'
+          c.includes('breakdownqty')
       );
-      const gmtIdx = lowerCells.findIndex(
+      const orderIdx = combined.findIndex(
+        (c) => c === 'order' || c.includes('order qty')
+      );
+      const gmtIdx = combined.findIndex(
         (c) => c.includes('gmt qty') || c.includes('garment qty') || c.includes('req qty') || c === 'gmt'
       );
-      const genericQtyIdx = lowerCells.findIndex(
+      const genericQtyIdx = combined.findIndex(
         (c) => c === 'qty' || c === 'quantity' || c === 'pcs' || c.includes('total qty')
       );
-      const packIdx = lowerCells.findIndex(
+      const packIdx = combined.findIndex(
         (c) => c.includes('pcs/poly') || c.includes('blister') || c.includes('pack') || c.includes('ratio')
       );
 
-      const hasQtyHeader = orderIdx !== -1 || gmtIdx !== -1 || genericQtyIdx !== -1;
+      const hasQtyHeader =
+        polyBookingIdx !== -1 || orderIdx !== -1 || gmtIdx !== -1 || genericQtyIdx !== -1;
+
       if ((sIdx !== -1 || mIdx !== -1 || dIdx !== -1) && hasQtyHeader) {
-        headerRowIdx = r;
+        // Check if row r+1 is a sub-header row (e.g. DIMENSION / PCS/POLY / POLY b QTY)
+        const nextRowIsSubHeader = rowB.some((cell) =>
+          /dimension|pcs\/poly|poly\s*b\s*qty|poly\s*qty/i.test(String(cell ?? ''))
+        );
+        headerRowIdx = nextRowIsSubHeader ? r + 1 : r;
         colMap.sizeCol = sIdx;
         colMap.measCol = mIdx;
         colMap.descCol = dIdx;
-        colMap.orderQtyCol = orderIdx !== -1 ? orderIdx : gmtIdx === -1 ? genericQtyIdx : -1;
-        colMap.gmtQtyCol = gmtIdx;
+
+        if (polyBookingIdx !== -1) {
+          colMap.orderQtyCol = polyBookingIdx;
+          colMap.gmtQtyCol = -1;
+        } else if (orderIdx !== -1) {
+          colMap.orderQtyCol = orderIdx;
+          colMap.gmtQtyCol = gmtIdx;
+        } else {
+          colMap.orderQtyCol = gmtIdx === -1 ? genericQtyIdx : -1;
+          colMap.gmtQtyCol = gmtIdx;
+        }
+
         colMap.packRatioCol = packIdx;
-        colMap.buyerCol = lowerCells.findIndex((c) => c.includes('buyer'));
-        colMap.styleCol = lowerCells.findIndex(
-          (c) => c.includes('style') || c.includes('order no') || c.includes('ref')
+        colMap.buyerCol = combined.findIndex((c) => c.includes('buyer'));
+        colMap.styleCol = combined.findIndex(
+          (c) => c.includes('style') || c.includes('stlyle') || c.includes('order no') || c.includes('ref')
         );
         break;
       }
@@ -1439,7 +1490,6 @@ export default function MaDenimVenturePolyErpTool() {
         setExportFileName(getDefaultExportFileName(shaped, detectedMeta));
       }
     } else {
-      // In merge mode, apply matching edits back to constituent raw rows
       const updatedRaw = rawRows.map((r) => {
         const sameGroup =
           canonicalMeasureKey(r.KeyEntry9) === canonicalMeasureKey(targetRow.KeyEntry9) &&
