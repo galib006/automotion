@@ -452,7 +452,6 @@ function extractMetadataFromMatrix(matrix, sourceName = '') {
     }
   }
 
-  // Fallback: single style number in column A (e.g. A11 = 3104) when labeled STLYLE / STYLE
   if (!styleRef) {
     for (let r = 8; r < Math.min(matrix.length, 25); r++) {
       const aVal = String(matrix[r]?.[0] ?? '').trim();
@@ -469,10 +468,11 @@ function extractMetadataFromMatrix(matrix, sourceName = '') {
 export default function MaDenimVenturePolyErpTool() {
   const [measurementRules, setMeasurementRules] = useState(loadRulesFromStorage);
   const [seqConfig, setSeqConfig] = useState(loadSeqConfigFromStorage);
+  const [qtySource, setQtySource] = useState('poly'); // 'poly' (default) | 'order'
   const [rowMode, setRowMode] = useState('individual'); // 'individual' (default) | 'merge'
   const [roundingMode, setRoundingMode] = useState('nearest'); // 'nearest' (default) | 'rounded' | 'actual'
 
-  // Unmerged source rows kept so toggling Merge -> Individual restores every individual line item
+  // Unmerged source rows kept so toggling Merge -> Individual or Poly Qty -> Order Qty is instant & lossless
   const [rawRows, setRawRows] = useState([]);
   const [rows, setRows] = useState([]);
   const [columnWidths, setColumnWidths] = useState(() => G_POLY_COLUMNS.map((c) => c.width));
@@ -526,59 +526,83 @@ export default function MaDenimVenturePolyErpTool() {
     }
   }, [seqConfig]);
 
-  const makeEmptyRow = (overrides = {}, usePartyCustomer = fillPartyCustomer) => ({
-    id:
-      typeof crypto !== 'undefined' && crypto.randomUUID
-        ? crypto.randomUUID()
-        : String(Date.now() + Math.random()),
-    CompanyName: '',
-    CustomerName: usePartyCustomer ? PARTY_NAME : '',
-    Production: '',
-    BuyerName: '',
-    BrandName: '',
-    ProductCategoryName: '',
-    ProductSubCategoryName: '',
-    CustomerReferenceNo: '',
-    SampleName: '',
-    SampleNo: '',
-    KeyEntry1: '',
-    KeyEntry2: '',
-    KeyEntry3: '',
-    KeyEntry4: '',
-    KeyEntry5: '',
-    KeyEntry6: '',
-    KeyEntry7: '',
-    KeyEntry8: '',
-    KeyEntry9: '',
-    BreakDownQTY: 0,
-    _rawExactQty: 0,
-    _manualSampleNo: false,
-    _manualPrice: false,
-    _manualDesc: false,
-    _manualQty: false,
-    Base: 'PC',
-    PriceValue: 0,
-    PriceUnit: '/DZ',
-    ...overrides,
-  });
+  const getSourceExactQty = (item, source = qtySource) => {
+    if (source === 'order') {
+      const ord = Number(item._rawOrderQty);
+      if (!isNaN(ord) && ord > 0) return ord;
+    }
+    const poly = Number(item._rawPolyQty);
+    if (!isNaN(poly) && poly > 0) return poly;
+    const ord = Number(item._rawOrderQty);
+    if (!isNaN(ord) && ord > 0) return ord;
+    return Number(item.BreakDownQTY || 0);
+  };
 
-  // Build output rows from unmerged source rows according to Row Mode & Rounding Mode
+  const makeEmptyRow = (overrides = {}, usePartyCustomer = fillPartyCustomer) => {
+    const initialPoly = overrides._rawPolyQty ?? overrides.BreakDownQTY ?? 0;
+    const initialOrder = overrides._rawOrderQty ?? overrides.BreakDownQTY ?? 0;
+    return {
+      id:
+        typeof crypto !== 'undefined' && crypto.randomUUID
+          ? crypto.randomUUID()
+          : String(Date.now() + Math.random()),
+      CompanyName: '',
+      CustomerName: usePartyCustomer ? PARTY_NAME : '',
+      Production: '',
+      BuyerName: '',
+      BrandName: '',
+      ProductCategoryName: '',
+      ProductSubCategoryName: '',
+      CustomerReferenceNo: '',
+      SampleName: '',
+      SampleNo: '',
+      KeyEntry1: '',
+      KeyEntry2: '',
+      KeyEntry3: '',
+      KeyEntry4: '',
+      KeyEntry5: '',
+      KeyEntry6: '',
+      KeyEntry7: '',
+      KeyEntry8: '',
+      KeyEntry9: '',
+      BreakDownQTY: 0,
+      _rawPolyQty: Number(initialPoly) || 0,
+      _rawOrderQty: Number(initialOrder) || 0,
+      _manualSampleNo: false,
+      _manualPrice: false,
+      _manualDesc: false,
+      _manualQty: false,
+      Base: 'PC',
+      PriceValue: 0,
+      PriceUnit: '/DZ',
+      ...overrides,
+    };
+  };
+
+  // Build output rows from unmerged source rows according to Qty Source, Row Mode & Rounding Mode
   const buildShapedRows = (
     sourceList,
     mode = rowMode,
     roundMode = roundingMode,
     activeRules = measurementRules,
     activeSeq = seqConfig,
-    forceOverwriteAutoSamples = false
+    forceOverwriteAutoSamples = false,
+    sourceType = qtySource
   ) => {
     let workingList = sourceList.map((item) => {
-      const exact =
-        item._rawExactQty !== undefined && item._rawExactQty !== null
-          ? Number(item._rawExactQty)
+      const polyExact =
+        item._rawPolyQty !== undefined && item._rawPolyQty !== null
+          ? Number(item._rawPolyQty)
           : Number(item.BreakDownQTY || 0);
+      const orderExact =
+        item._rawOrderQty !== undefined && item._rawOrderQty !== null
+          ? Number(item._rawOrderQty)
+          : polyExact;
       return {
         ...item,
-        _rawExactQty: exact,
+        _rawPolyQty: polyExact,
+        _rawOrderQty: orderExact,
+        _activeExactQty: getSourceExactQty({ ...item, _rawPolyQty: polyExact, _rawOrderQty: orderExact }, sourceType),
       };
     });
 
@@ -595,11 +619,11 @@ export default function MaDenimVenturePolyErpTool() {
         if (!grouped.has(key)) {
           grouped.set(key, {
             ...item,
-            _rawExactQty: Number(item._rawExactQty || 0),
+            _activeExactQty: Number(item._activeExactQty || 0),
           });
         } else {
           const existing = grouped.get(key);
-          existing._rawExactQty += Number(item._rawExactQty || 0);
+          existing._activeExactQty += Number(item._activeExactQty || 0);
           if (!existing.SampleNo && item.SampleNo) existing.SampleNo = item.SampleNo;
           if (!existing.PriceValue && item.PriceValue) existing.PriceValue = item.PriceValue;
         }
@@ -641,7 +665,7 @@ export default function MaDenimVenturePolyErpTool() {
       const qtyVal =
         mode === 'individual' && r._manualQty
           ? Number(r.BreakDownQTY || 0)
-          : formatQtyByMode(r._rawExactQty, roundMode);
+          : formatQtyByMode(r._activeExactQty, roundMode);
 
       return {
         ...r,
@@ -658,7 +682,8 @@ export default function MaDenimVenturePolyErpTool() {
     roundMode = roundingMode,
     activeRules = measurementRules,
     activeSeq = seqConfig,
-    forceOverwriteAutoSamples = false
+    forceOverwriteAutoSamples = false,
+    sourceType = qtySource
   ) => {
     setRawRows(nextRawList);
     const shaped = buildShapedRows(
@@ -667,7 +692,8 @@ export default function MaDenimVenturePolyErpTool() {
       roundMode,
       activeRules,
       activeSeq,
-      forceOverwriteAutoSamples
+      forceOverwriteAutoSamples,
+      sourceType
     );
     setRows(shaped);
     return shaped;
@@ -683,12 +709,12 @@ export default function MaDenimVenturePolyErpTool() {
       sizeCol: -1,
       gmtQtyCol: -1,
       orderQtyCol: -1,
+      polyQtyCol: -1,
       packRatioCol: -1,
       buyerCol: -1,
       styleCol: -1,
     };
 
-    // Scan up to 45 rows; support multi-row headers (e.g., Row 9 has SIZE / ORDER QTY / POLY BAG, Row 10 has DIMENSION / PCS/POLY / POLY b QTY)
     for (let r = 0; r < Math.min(matrix.length, 45); r++) {
       const rowA = matrix[r] || [];
       const rowB = matrix[r + 1] || [];
@@ -723,7 +749,6 @@ export default function MaDenimVenturePolyErpTool() {
           c.includes('poly description')
       );
 
-      // Explicit poly / booking qty takes top priority (e.g., "POLY b QTY", "POLY QTY", "BOOKING QTY")
       const polyBookingIdx = combined.findIndex(
         (c) =>
           c.includes('poly b qty') ||
@@ -748,7 +773,6 @@ export default function MaDenimVenturePolyErpTool() {
         polyBookingIdx !== -1 || orderIdx !== -1 || gmtIdx !== -1 || genericQtyIdx !== -1;
 
       if ((sIdx !== -1 || mIdx !== -1 || dIdx !== -1) && hasQtyHeader) {
-        // Check if row r+1 is a sub-header row (e.g. DIMENSION / PCS/POLY / POLY b QTY)
         const nextRowIsSubHeader = rowB.some((cell) =>
           /dimension|pcs\/poly|poly\s*b\s*qty|poly\s*qty/i.test(String(cell ?? ''))
         );
@@ -756,18 +780,9 @@ export default function MaDenimVenturePolyErpTool() {
         colMap.sizeCol = sIdx;
         colMap.measCol = mIdx;
         colMap.descCol = dIdx;
-
-        if (polyBookingIdx !== -1) {
-          colMap.orderQtyCol = polyBookingIdx;
-          colMap.gmtQtyCol = -1;
-        } else if (orderIdx !== -1) {
-          colMap.orderQtyCol = orderIdx;
-          colMap.gmtQtyCol = gmtIdx;
-        } else {
-          colMap.orderQtyCol = gmtIdx === -1 ? genericQtyIdx : -1;
-          colMap.gmtQtyCol = gmtIdx;
-        }
-
+        colMap.polyQtyCol = polyBookingIdx;
+        colMap.orderQtyCol = orderIdx !== -1 ? orderIdx : genericQtyIdx;
+        colMap.gmtQtyCol = gmtIdx;
         colMap.packRatioCol = packIdx;
         colMap.buyerCol = combined.findIndex((c) => c.includes('buyer'));
         colMap.styleCol = combined.findIndex(
@@ -784,7 +799,7 @@ export default function MaDenimVenturePolyErpTool() {
       for (let r = headerRowIdx + 1; r < Math.min(matrix.length, headerRowIdx + 25); r++) {
         const row = matrix[r] || [];
         row.forEach((cell, cIdx) => {
-          if (cIdx === colMap.measCol || cIdx === colMap.orderQtyCol || cIdx === colMap.gmtQtyCol) return;
+          if (cIdx === colMap.measCol || cIdx === colMap.orderQtyCol || cIdx === colMap.polyQtyCol || cIdx === colMap.gmtQtyCol) return;
           if (parseValidGarmentSize(cell)) {
             colScores.set(cIdx, (colScores.get(cIdx) || 0) + 1);
           }
@@ -808,6 +823,7 @@ export default function MaDenimVenturePolyErpTool() {
           (cell, cIdx) =>
             cIdx !== colMap.sizeCol &&
             cIdx !== colMap.orderQtyCol &&
+            cIdx !== colMap.polyQtyCol &&
             cIdx !== colMap.gmtQtyCol &&
             looksLikeMeasurement(cell)
         );
@@ -838,6 +854,7 @@ export default function MaDenimVenturePolyErpTool() {
           (cell, idx) =>
             idx !== colMap.sizeCol &&
             idx !== colMap.orderQtyCol &&
+            idx !== colMap.polyQtyCol &&
             idx !== colMap.gmtQtyCol &&
             looksLikeMeasurement(cell)
         );
@@ -856,6 +873,7 @@ export default function MaDenimVenturePolyErpTool() {
           if (
             c === colMap.measCol ||
             c === colMap.orderQtyCol ||
+            c === colMap.polyQtyCol ||
             c === colMap.gmtQtyCol ||
             c === colMap.packRatioCol
           )
@@ -868,25 +886,35 @@ export default function MaDenimVenturePolyErpTool() {
         }
       }
 
-      const orderQty = colMap.orderQtyCol !== -1 ? parseNum(row[colMap.orderQtyCol]) : NaN;
-      const gmtQty = colMap.gmtQtyCol !== -1 ? parseNum(row[colMap.gmtQtyCol]) : NaN;
+      const polyColQty = colMap.polyQtyCol !== -1 ? parseNum(row[colMap.polyQtyCol]) : NaN;
+      const orderColQty = colMap.orderQtyCol !== -1 ? parseNum(row[colMap.orderQtyCol]) : NaN;
+      const gmtColQty = colMap.gmtQtyCol !== -1 ? parseNum(row[colMap.gmtQtyCol]) : NaN;
 
-      let exactQty = 0;
-      if (!isNaN(orderQty) && orderQty > 0) {
-        exactQty = orderQty;
-      } else if (!isNaN(gmtQty) && gmtQty > 0) {
-        let ratio = 1;
-        if (colMap.packRatioCol !== -1) {
-          const rVal = parseNum(row[colMap.packRatioCol]);
-          if (!isNaN(rVal) && rVal > 0 && rVal <= 60) ratio = rVal;
-        } else if (colMap.orderQtyCol !== -1 && colMap.orderQtyCol > colMap.gmtQtyCol + 1) {
-          const betweenVal = parseNum(row[colMap.orderQtyCol - 1]);
-          if (!isNaN(betweenVal) && betweenVal > 0 && betweenVal <= 60) ratio = betweenVal;
-        }
-        exactQty = (gmtQty / ratio) * 1.03;
+      let ratio = 1;
+      if (colMap.packRatioCol !== -1) {
+        const rVal = parseNum(row[colMap.packRatioCol]);
+        if (!isNaN(rVal) && rVal > 0 && rVal <= 60) ratio = rVal;
       }
 
-      if (!validSize || exactQty <= 0) continue;
+      const rawOrderQty =
+        !isNaN(orderColQty) && orderColQty > 0
+          ? orderColQty
+          : !isNaN(gmtColQty) && gmtColQty > 0
+          ? gmtColQty
+          : !isNaN(polyColQty) && polyColQty > 0
+          ? polyColQty
+          : 0;
+
+      const rawPolyQty =
+        !isNaN(polyColQty) && polyColQty > 0
+          ? polyColQty
+          : !isNaN(orderColQty) && orderColQty > 0
+          ? orderColQty
+          : !isNaN(gmtColQty) && gmtColQty > 0
+          ? (gmtColQty / ratio) * 1.03
+          : 0;
+
+      if (!validSize || (rawPolyQty <= 0 && rawOrderQty <= 0)) continue;
 
       const descFallback = colMap.descCol !== -1 ? String(row[colMap.descCol] ?? '').trim() : '';
       const effectiveMeasure = rawMeasure || descFallback || 'PE Poly';
@@ -905,7 +933,8 @@ export default function MaDenimVenturePolyErpTool() {
           KeyEntry1: rowStyle,
           KeyEntry6: validSize,
           KeyEntry9: normalizedDesc,
-          _rawExactQty: exactQty,
+          _rawPolyQty: rawPolyQty > 0 ? rawPolyQty : rawOrderQty,
+          _rawOrderQty: rawOrderQty > 0 ? rawOrderQty : rawPolyQty,
           Base: 'PC',
           PriceValue: matchedRule ? Number(matchedRule.price || 0) : 0,
           PriceUnit: '/DZ',
@@ -978,7 +1007,8 @@ export default function MaDenimVenturePolyErpTool() {
             KeyEntry1: meta.styleRef,
             KeyEntry6: size,
             KeyEntry9: normalizedDesc,
-            _rawExactQty: qty,
+            _rawPolyQty: qty,
+            _rawOrderQty: qty,
             Base: 'PC',
             PriceValue: matchedRule ? Number(matchedRule.price || 0) : 0,
             PriceUnit: '/DZ',
@@ -1067,7 +1097,8 @@ export default function MaDenimVenturePolyErpTool() {
             KeyEntry1: meta.styleRef,
             KeyEntry6: sizeToken,
             KeyEntry9: normalizedDesc,
-            _rawExactQty: qtyNum,
+            _rawPolyQty: qtyNum,
+            _rawOrderQty: qtyNum,
             Base: 'PC',
             PriceValue: matchedRule ? Number(matchedRule.price || 0) : 0,
             PriceUnit: '/DZ',
@@ -1257,7 +1288,8 @@ export default function MaDenimVenturePolyErpTool() {
         roundingMode,
         measurementRules,
         seqConfig,
-        false
+        false,
+        qtySource
       );
       const nextMeta = {
         fileNames: names,
@@ -1273,7 +1305,7 @@ export default function MaDenimVenturePolyErpTool() {
       setDiagnostic({
         status: 'success',
         title: `Detected ${shapedRows.length} rows across ${uniqueDescs} measurement(s) from ${detectedSources.join(', ')}`,
-        detail: `Style/Ref: ${lastRef} | Buyer: ${lastBuyer} | Total QTY: ${sumQty.toLocaleString()}`,
+        detail: `Style/Ref: ${lastRef} | Buyer: ${lastBuyer} | Total QTY (${qtySource === 'poly' ? 'Poly Qty' : 'Order Qty'}): ${sumQty.toLocaleString()}`,
         previewText: '',
       });
       showToast(`Detected ${shapedRows.length} booking line items!`, 'success');
@@ -1281,7 +1313,7 @@ export default function MaDenimVenturePolyErpTool() {
       setDiagnostic({
         status: 'warning',
         title: `0 booking rows detected in ${names.join(', ')}`,
-        detail: `Scanned: ${inspectedSheets.join(', ') || 'None'}. Ensure columns have Size and Order/GMT Qty > 0, or inspect detected rows below:`,
+        detail: `Scanned: ${inspectedSheets.join(', ') || 'None'}. Ensure columns have Size and Order/Poly Qty > 0, or inspect detected rows below:`,
         previewText: samplePreviewLines.join('\n') || '(No readable text cells found)',
       });
       showToast('No valid booking rows found. Check the diagnostic banner for details.', 'warning');
@@ -1300,7 +1332,8 @@ export default function MaDenimVenturePolyErpTool() {
         roundingMode,
         measurementRules,
         seqConfig,
-        false
+        false,
+        qtySource
       );
       const nextMeta = {
         fileNames: ['Pasted Buyer Text'],
@@ -1316,7 +1349,7 @@ export default function MaDenimVenturePolyErpTool() {
       setDiagnostic({
         status: 'success',
         title: `Detected ${shapedRows.length} rows across ${uniqueDescs} measurement(s) from Pasted Text (${parsed.strategyUsed})`,
-        detail: `Style/Ref: ${parsed.ref} | Buyer: ${parsed.buyer} | Total QTY: ${sumQty.toLocaleString()}`,
+        detail: `Style/Ref: ${parsed.ref} | Buyer: ${parsed.buyer} | Total QTY (${qtySource === 'poly' ? 'Poly Qty' : 'Order Qty'}): ${sumQty.toLocaleString()}`,
         previewText: '',
       });
       showToast(`Parsed ${shapedRows.length} rows from pasted text`, 'success');
@@ -1332,11 +1365,38 @@ export default function MaDenimVenturePolyErpTool() {
     }
   };
 
+  const handleQtySourceChange = (nextSource) => {
+    setQtySource(nextSource);
+    if (rawRows.length > 0) {
+      const clearedManualQty = rawRows.map((r) => ({ ...r, _manualQty: false }));
+      setRawRows(clearedManualQty);
+      setRows(
+        buildShapedRows(
+          clearedManualQty,
+          rowMode,
+          roundingMode,
+          measurementRules,
+          seqConfig,
+          false,
+          nextSource
+        )
+      );
+    }
+  };
+
   const handleRowModeChange = (nextMode) => {
     setRowMode(nextMode);
     if (rawRows.length > 0) {
       setRows(
-        buildShapedRows(rawRows, nextMode, roundingMode, measurementRules, seqConfig, false)
+        buildShapedRows(
+          rawRows,
+          nextMode,
+          roundingMode,
+          measurementRules,
+          seqConfig,
+          false,
+          qtySource
+        )
       );
     }
   };
@@ -1345,7 +1405,15 @@ export default function MaDenimVenturePolyErpTool() {
     setRoundingMode(nextRounding);
     if (rawRows.length > 0) {
       setRows(
-        buildShapedRows(rawRows, rowMode, nextRounding, measurementRules, seqConfig, false)
+        buildShapedRows(
+          rawRows,
+          rowMode,
+          nextRounding,
+          measurementRules,
+          seqConfig,
+          false,
+          qtySource
+        )
       );
     }
   };
@@ -1359,7 +1427,7 @@ export default function MaDenimVenturePolyErpTool() {
       return;
     }
     const clearedFlags = rawRows.map((r) => ({ ...r, _manualSampleNo: false }));
-    syncRawAndDisplay(clearedFlags, rowMode, roundingMode, measurementRules, seqConfig, true);
+    syncRawAndDisplay(clearedFlags, rowMode, roundingMode, measurementRules, seqConfig, true, qtySource);
     showToast(
       `Re-assigned auto samples starting from ${seqConfig.startSample.toUpperCase()}!`,
       'success'
@@ -1410,7 +1478,7 @@ export default function MaDenimVenturePolyErpTool() {
         ? { ...r, KeyEntry9: newDesc, _manualDesc: true }
         : r
     );
-    syncRawAndDisplay(updatedRaw, rowMode, roundingMode, measurementRules, seqConfig, false);
+    syncRawAndDisplay(updatedRaw, rowMode, roundingMode, measurementRules, seqConfig, false, qtySource);
   };
 
   const handleGroupSampleChange = (targetDesc, newVal) => {
@@ -1420,7 +1488,7 @@ export default function MaDenimVenturePolyErpTool() {
         ? { ...r, SampleNo: trimmed, _manualSampleNo: true }
         : r
     );
-    syncRawAndDisplay(updatedRaw, rowMode, roundingMode, measurementRules, seqConfig, false);
+    syncRawAndDisplay(updatedRaw, rowMode, roundingMode, measurementRules, seqConfig, false, qtySource);
   };
 
   const handleGroupPriceChange = (targetDesc, rawPrice) => {
@@ -1430,7 +1498,7 @@ export default function MaDenimVenturePolyErpTool() {
         ? { ...r, PriceValue: numPrice, _manualPrice: true }
         : r
     );
-    syncRawAndDisplay(updatedRaw, rowMode, roundingMode, measurementRules, seqConfig, false);
+    syncRawAndDisplay(updatedRaw, rowMode, roundingMode, measurementRules, seqConfig, false, qtySource);
   };
 
   const upsertMasterRule = (measurement, sampleNo, price = 0) => {
@@ -1473,7 +1541,12 @@ export default function MaDenimVenturePolyErpTool() {
       ...(key === 'SampleNo' ? { _manualSampleNo: true } : {}),
       ...(key === 'PriceValue' ? { _manualPrice: true } : {}),
       ...(key === 'KeyEntry9' ? { _manualDesc: true } : {}),
-      ...(key === 'BreakDownQTY' ? { _rawExactQty: parsedNum, _manualQty: true } : {}),
+      ...(key === 'BreakDownQTY'
+        ? {
+            ...(qtySource === 'poly' ? { _rawPolyQty: parsedNum } : { _rawOrderQty: parsedNum }),
+            _manualQty: true,
+          }
+        : {}),
     };
 
     if (rowMode === 'individual') {
@@ -1484,7 +1557,8 @@ export default function MaDenimVenturePolyErpTool() {
         roundingMode,
         measurementRules,
         seqConfig,
-        false
+        false,
+        qtySource
       );
       if (key === 'KeyEntry1' && !isFileNameManuallyEdited) {
         setExportFileName(getDefaultExportFileName(shaped, detectedMeta));
@@ -1510,7 +1584,8 @@ export default function MaDenimVenturePolyErpTool() {
         roundingMode,
         measurementRules,
         seqConfig,
-        false
+        false,
+        qtySource
       );
       if (key === 'BreakDownQTY') {
         setRows((prev) => {
@@ -1551,7 +1626,8 @@ export default function MaDenimVenturePolyErpTool() {
       roundingMode,
       measurementRules,
       seqConfig,
-      false
+      false,
+      qtySource
     );
     if (shaped.length === 0) {
       setIsFileNameManuallyEdited(false);
@@ -1565,7 +1641,7 @@ export default function MaDenimVenturePolyErpTool() {
       ...r,
       CustomerName: checked ? PARTY_NAME : '',
     }));
-    syncRawAndDisplay(updatedRaw, rowMode, roundingMode, measurementRules, seqConfig, false);
+    syncRawAndDisplay(updatedRaw, rowMode, roundingMode, measurementRules, seqConfig, false, qtySource);
   };
 
   const initColumnResize = (e, colIdx) => {
@@ -1694,7 +1770,9 @@ export default function MaDenimVenturePolyErpTool() {
     })();
 
     setMeasurementRules(nextRules);
-    setRows(buildShapedRows(rawRows, rowMode, roundingMode, nextRules, seqConfig, false));
+    setRows(
+      buildShapedRows(rawRows, rowMode, roundingMode, nextRules, seqConfig, false, qtySource)
+    );
 
     setNewRuleMeasurement('');
     setNewRuleSampleNo('');
@@ -1904,7 +1982,7 @@ export default function MaDenimVenturePolyErpTool() {
                 </div>
                 <div className="bg-slate-50 rounded-xl p-2.5 border border-slate-200/70">
                   <div className="text-[10px] uppercase tracking-wider text-slate-400 font-semibold">
-                    Total QTY
+                    Total QTY ({qtySource === 'poly' ? 'Poly' : 'Order'})
                   </div>
                   <div className="text-xs font-bold font-mono text-emerald-700 truncate mt-0.5">
                     {totalQty.toLocaleString()}
@@ -2054,7 +2132,9 @@ export default function MaDenimVenturePolyErpTool() {
                   <tr className="bg-slate-50/90 border-b border-slate-200 text-[11px] font-semibold uppercase tracking-wider text-slate-500">
                     <th className="py-2.5 px-3">Unique Description (KeyEntry9)</th>
                     <th className="py-2.5 px-3 text-center">Sizes</th>
-                    <th className="py-2.5 px-3 text-right">Total QTY</th>
+                    <th className="py-2.5 px-3 text-right">
+                      Total QTY ({qtySource === 'poly' ? 'Poly' : 'Order'})
+                    </th>
                     <th className="py-2.5 px-3 w-44">Sample No</th>
                     <th className="py-2.5 px-3 w-32">Price (/DZ)</th>
                     <th className="py-2.5 px-3 text-center w-24">Rule</th>
@@ -2166,6 +2246,32 @@ export default function MaDenimVenturePolyErpTool() {
                 {rows.length} rows × 23 cols
               </span>
 
+              {/* Poly Qty / Order Qty Selector (Default: Poly Qty) */}
+              <div className="inline-flex items-center rounded-xl bg-white border border-slate-200 p-0.5 text-xs">
+                <button
+                  type="button"
+                  onClick={() => handleQtySourceChange('poly')}
+                  className={`px-2.5 py-1 rounded-lg font-medium transition cursor-pointer ${
+                    qtySource === 'poly'
+                      ? 'bg-slate-900 text-white shadow-2xs'
+                      : 'text-slate-600 hover:text-slate-900'
+                  }`}
+                >
+                  Poly Qty
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleQtySourceChange('order')}
+                  className={`px-2.5 py-1 rounded-lg font-medium transition cursor-pointer ${
+                    qtySource === 'order'
+                      ? 'bg-slate-900 text-white shadow-2xs'
+                      : 'text-slate-600 hover:text-slate-900'
+                  }`}
+                >
+                  Order Qty
+                </button>
+              </div>
+
               {/* Individual / Merge Selector (Default: Individual) */}
               <div className="inline-flex items-center rounded-xl bg-white border border-slate-200 p-0.5 text-xs">
                 <button
@@ -2256,7 +2362,8 @@ export default function MaDenimVenturePolyErpTool() {
                     roundingMode,
                     measurementRules,
                     seqConfig,
-                    false
+                    false,
+                    qtySource
                   );
                 }}
                 className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl text-xs font-medium bg-white hover:bg-slate-50 text-slate-700 border border-slate-200 cursor-pointer"
@@ -2293,9 +2400,9 @@ export default function MaDenimVenturePolyErpTool() {
 
           <div className="px-5 py-1.5 bg-indigo-50/50 border-b border-slate-200/80 flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-600">
             <span>
-              Mode: <strong className="capitalize">{rowMode}</strong> (no summing of same
-              measurement in Individual) • QTY: <strong className="capitalize">{roundingMode}</strong>.
-              Drag column borders to resize.
+              Source: <strong>{qtySource === 'poly' ? 'Poly Qty' : 'Order Qty'}</strong> •
+              Mode: <strong className="capitalize">{rowMode}</strong> • QTY:{' '}
+              <strong className="capitalize">{roundingMode}</strong>. Drag column borders to resize.
             </span>
             <span className="font-mono text-slate-500">
               Export Format: Sheet1 (Row 1 Headers, Row 2 Spacer, Row 3+ Data) + Sheet2
@@ -2473,7 +2580,15 @@ export default function MaDenimVenturePolyErpTool() {
                     const resetRules = JSON.parse(JSON.stringify(DEFAULT_MEASUREMENTS));
                     setMeasurementRules(resetRules);
                     setRows(
-                      buildShapedRows(rawRows, rowMode, roundingMode, resetRules, seqConfig, false)
+                      buildShapedRows(
+                        rawRows,
+                        rowMode,
+                        roundingMode,
+                        resetRules,
+                        seqConfig,
+                        false,
+                        qtySource
+                      )
                     );
                     showToast('Reset to code default measurements', 'info');
                   }}
@@ -2523,7 +2638,8 @@ export default function MaDenimVenturePolyErpTool() {
                                 roundingMode,
                                 updatedRules,
                                 seqConfig,
-                                false
+                                false,
+                                qtySource
                               )
                             );
                           }}
