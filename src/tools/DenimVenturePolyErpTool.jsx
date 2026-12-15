@@ -103,7 +103,7 @@ function formatQtyByMode(exactVal, mode = 'nearest') {
   if (mode === 'rounded') {
     return Math.ceil(num - 1e-9);
   }
-  // 'nearest' (default)
+  // 'nearest' (default): rounds to nearest integer (e.g., 572 -> 572, 855.5 -> 856, 38.6 -> 39)
   return Math.round(num);
 }
 
@@ -272,12 +272,14 @@ function evalExcelCell(wb, sheetName, row0, col0, visited = new Set()) {
 
     f = f.replace(
       /SUBTOTAL\(\s*\d+\s*,\s*(?:'([^'!]+)'!|([A-Za-z0-9_ -]+)!)?\$?([A-Z]{1,3})\$?(\d+):\$?([A-Z]{1,3})\$?(\d+)\s*\)/gi,
-      (_, qS, uS, c1, r1, c2, r2) => String(sumRangeOnSheet(qS || uS || actualSheetName, c1, r1, c2, r2))
+      (_, qS, uS, c1, r1, c2, r2) =>
+        String(sumRangeOnSheet(qS || uS || actualSheetName, c1, r1, c2, r2))
     );
 
     f = f.replace(
       /SUM\(\s*(?:'([^'!]+)'!|([A-Za-z0-9_ -]+)!)?\$?([A-Z]{1,3})\$?(\d+):\$?([A-Z]{1,3})\$?(\d+)\s*\)/gi,
-      (_, qS, uS, c1, r1, c2, r2) => String(sumRangeOnSheet(qS || uS || actualSheetName, c1, r1, c2, r2))
+      (_, qS, uS, c1, r1, c2, r2) =>
+        String(sumRangeOnSheet(qS || uS || actualSheetName, c1, r1, c2, r2))
     );
 
     f = f.replace(
@@ -330,7 +332,8 @@ function worksheetToResolvedMatrix(wb, sheetName) {
   for (const m of merges) {
     if (m.s.r > maxR || m.s.c > maxC) continue;
     const topLeftVal = matrix[m.s.r]?.[m.s.c];
-    if (topLeftVal === undefined || topLeftVal === null || cleanCellText(topLeftVal) === '') continue;
+    if (topLeftVal === undefined || topLeftVal === null || cleanCellText(topLeftVal) === '')
+      continue;
     const endR = Math.min(m.e.r, maxR);
     const endC = Math.min(m.e.c, maxC);
     for (let r = m.s.r; r <= endR; r++) {
@@ -533,9 +536,15 @@ export default function MaDenimVenturePolyErpTool() {
     if (source === 'order') {
       const ord = Number(item._rawOrderQty);
       if (!isNaN(ord) && ord > 0) return ord;
+      const poly = Number(item._rawPolyQty);
+      if (!isNaN(poly) && poly > 0) return poly;
+      return Number(item.BreakDownQTY || 0);
     }
+    // Default 'poly': strictly use _rawPolyQty when present
     const poly = Number(item._rawPolyQty);
-    if (!isNaN(poly) && poly > 0) return poly;
+    if (!isNaN(poly) && poly >= 0 && item._rawPolyQty !== undefined && item._rawPolyQty !== null) {
+      return poly;
+    }
     const ord = Number(item._rawOrderQty);
     if (!isNaN(ord) && ord > 0) return ord;
     return Number(item.BreakDownQTY || 0);
