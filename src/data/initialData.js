@@ -15,6 +15,7 @@ export const INITIAL_MENUS = [
   { id: 'denim', label: 'Denim Venture', path: '/buyer/denim', type: 'buyer', color: 'bg-zinc-800', visible: true },
   { id: 'proster', label: 'Proster', path: '/buyer/proster', type: 'buyer', color: 'lime', visible: true },
   { id: 'sag', label: 'SAG', path: '/buyer/sag', type: 'buyer', color: 'green', visible: true },
+  { id: 'AGgroup', label: 'AG Group', path: '/buyer/AGgroup', type: 'buyer', color: 'green', visible: true },
   { id: 'internal-hr', label: 'Internal / HR', path: '/buyer/internal-hr', type: 'buyer', color: 'slate', visible: true },
   { id: 'support', label: 'Support', path: '/buyer/support', type: 'buyer', color: 'slate', visible: true },
 ];
@@ -254,6 +255,16 @@ export const INITIAL_AUTOMATIONS = [
     path: '/tools/sag-fashion-g-format',
     pinned: false,
   },
+  {
+  id: 'auto-29',
+  menuId: 'AGgroup',
+  title: 'AG Group Poly Automation',
+  category: 'Poly',
+  notes: 'Dynamic Excel, PDF, and image OCR booking processor with auto sample numbering, price mapping, unique description bulk editor, and G - Poly.xlsx export.',
+  path: '/tools/ag-group-poly-automator',
+  pinned: false,
+}
+
 
 
 ];
