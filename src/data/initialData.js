@@ -14,6 +14,7 @@ export const INITIAL_MENUS = [
   { id: 'cut-n-sew', label: 'Cut & Sew', path: '/buyer/cut-n-sew', type: 'buyer', color: 'bg-amber-800', visible: true },
   { id: 'denim', label: 'Denim Venture', path: '/buyer/denim', type: 'buyer', color: 'bg-zinc-800', visible: true },
   { id: 'proster', label: 'Proster', path: '/buyer/proster', type: 'buyer', color: 'lime', visible: true },
+  { id: 'sag', label: 'SAG', path: '/buyer/sag', type: 'buyer', color: 'green', visible: true },
   { id: 'internal-hr', label: 'Internal / HR', path: '/buyer/internal-hr', type: 'buyer', color: 'slate', visible: true },
   { id: 'support', label: 'Support', path: '/buyer/support', type: 'buyer', color: 'slate', visible: true },
 ];
@@ -244,6 +245,16 @@ export const INITIAL_AUTOMATIONS = [
     path: '/tools/interstoff-reitmens-poly',
     pinned: false,
   },
+    {
+    id: 'auto-28',
+    menuId: 'sag',
+    title: 'Sag Fashion Drawstring Automator',
+    category: 'Drawstring',
+    notes: 'Drawstring converter (.xlsx, .csv, .pdf, image OCR) with 2-ending silicon KeyEntry8 pooling, SAG-CCB-05 sample rules, dynamic sheet tabs, and Excel/CSV export.',
+    path: '/tools/sag-fashion-g-format',
+    pinned: false,
+  },
+
 
 ];
 

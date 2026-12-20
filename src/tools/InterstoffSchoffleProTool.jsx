@@ -247,7 +247,8 @@ function parseWorkbook(wb, saved) {
     };
   };
 
-  const re = /^IAL\s*No/i;
+  // Dynamic match: accepts "IAL", "IAL:", "IAL No", "IAL No.-", etc.
+  const re = /^IAL(?:\s*No\.?\s*-?)?\s*:?$/i;
   const TP = /\b\d{2}-\d{2}-\d{3,6}-[A-Z]\b/i;
   const lastPolyPriceByDim = {};
 
@@ -327,7 +328,7 @@ function parseWorkbook(wb, saved) {
             styleVal = String(gRaw(r, c + 1) ?? '').trim();
           else if (/^Article\s*:?$/i.test(lbl))
             articleVal = String(gRaw(r, c + 1) ?? '').trim();
-          else if (/^Style\s*Des/i.test(lbl))
+          else if (/^(?:Style\s*Des|Description)\s*:?$/i.test(lbl))
             styleDesVal = String(gRaw(r, c + 1) ?? '').trim();
         }
 
@@ -413,8 +414,8 @@ function parseWorkbook(wb, saved) {
           const erpVal = er > 0 ? g(er, c) : '';
           const prevR5 = String(g(r, c - 1) ?? '').trim();
           const r5Val =
-            /style\s*des/i.test(prevR5) ||
-            /article/i.test(prevR5) ||
+            /^(?:style\s*des|description)\s*:?$/i.test(prevR5) ||
+            /^article\s*:?$/i.test(prevR5) ||
             /^style\s*:?$/i.test(prevR5)
               ? ''
               : r5Raw;
@@ -715,7 +716,7 @@ export default function InterstoffSchoffleProTool() {
 
       if (!parsed.blocks.length) {
         showToast(
-          'No "IAL No.-" blocks found — is this the buyer booking sheet?'
+          'No "IAL" blocks found — is this the buyer booking sheet?'
         );
         return;
       }
@@ -1125,10 +1126,10 @@ export default function InterstoffSchoffleProTool() {
                 </div>
                 <div>
                   <h1 className="text-xl sm:text-2xl font-bold tracking-tight">
-                    Schoffle Pro &middot; Booking &rarr; G Format
+                    Schoffle Pro · Booking → G Format
                   </h1>
                   <p className="text-xs sm:text-sm text-slate-300">
-                    Interstoff Apparels &middot; Trims &amp; Poly Work Order Converter (Twill, Offset, Label &amp; Poly)
+                    Interstoff Apparels · Trims & Poly Work Order Converter (Twill, Offset, Label & Poly)
                   </p>
                 </div>
               </div>
@@ -1507,7 +1508,7 @@ export default function InterstoffSchoffleProTool() {
                 </span>
                 <div>
                   <h2 className="text-sm font-bold text-slate-900">
-                    IAL, Article &amp; TPO Numbers
+                    IAL, Article & TPO Numbers
                   </h2>
                   <p className="text-xs text-slate-500">
                     Edit IAL, Article, or TPO here and it updates in every G file. Found automatically from the buyer file when possible.
