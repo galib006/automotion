@@ -309,20 +309,29 @@ function getUniqueItemGroupKey(rec) {
 
 function cleanRawTableHeaderNoise(raw) {
   let desc = String(raw || '').replace(/\|/g, ' ').replace(/\s+/g, ' ').trim();
-  desc = desc.replace(/^(Sl|SI|SItem|Item Group|Image|Item Description|Brand\/Supplier Ref\.|Item Color|Gmts Color|Qty per|Unit|Qnty|Onty|WO Qty\.|UOM|Rate|Amount|Remarks)\s+/gi, '');
+  desc = desc.replace(/^(Sl|SI|SItem|Item Group|Image|Item Description|Brand\/Supplier Ref\.|Item Color|Gmts Color|Qty per|Cons Uom|Cons|Unit|Qnty|Onty|WO Qty\.|UOM|Rate|Amount|Remarks)\s+/gi, '');
   return desc.trim();
 }
 
 function parseColumnarBooking(pagesData, metadata, footerStyles, fix) {
   const jobRe = /(?:NO\s*sensitive|Contrast\s*Color|As\s*Per\s*Garments?\s*Color)\s*\(\s*Job\s*NO\s*:\s*(CIL-\s*\d{2}-\d+)\s*\)/i;
   const HDR = [
-    ['Sl', /^S[lI]$/], ['Item Group', /^(Item|Group)$/], ['Item Description', /^Item\s*Description$/i],
-    ['Brand', /^Brand\/Supplier/i], ['Item Color', /^Item\s*Colou?r$/i], ['Gmts Color', /^Gmts\s*Colou?r$/i],
-    ['QPU', /^(Qty\s*per|Unit)$/i], ['Qnty', /^(WO\s*)?(Qty|Qnty|Onty)\.?$/i], ['UOM', /^UOM$/i],
-    ['Rate', /^Rate$/i], ['Amount', /^Amount$/i], ['Remarks', /^Remarks$/i],
+    ['Sl', /^S[lI]$/],
+    ['Item Group', /^(Item|Group)$/i],
+    ['Item Description', /^Item\s*Description$/i],
+    ['Brand', /^Brand\/Supplier/i],
+    ['Item Color', /^Item\s*Colou?r$/i],
+    ['Gmts Color', /^Gmts\s*Colou?r$/i],
+    ['QPU', /^(Qty\s*per|Cons|Cons\s*Uom|Unit)$/i],
+    ['Qnty', /^(WO\s*)?(Qty|Qnty|Onty)\.?$/i],
+    ['UOM', /^UOM$/i],
+    ['Rate', /^Rate$/i],
+    ['Amount', /^Amount$/i],
+    ['Remarks', /^Remarks$/i],
   ];
   const need = ['Item Description', 'Qnty', 'UOM', 'Rate', 'Amount'];
   const num = (v) => /^[\d,]+\.\d+$/.test(v);
+  const headerNoiseRe = /^(Qty\s*per|Cons\s*Uom|Cons|Unit|Item\s*Total|Totall?|Brand\/Supplier\s*Ref\.?|Sl|SI|Image|UOM|Rate|Amount|Remarks)$/i;
   const records = [];
   let carry = null;
   let carryCols = null;
@@ -338,14 +347,26 @@ function parseColumnarBooking(pagesData, metadata, footerStyles, fix) {
       segs.push({ job: carry, top: 1e9, bot: jobs.length ? jobs[0].y : pageEnd, noHdrOk: true });
     }
     jobs.forEach((j, i) => {
+      const nextJobY = i + 1 < jobs.length ? jobs[i + 1].y : pageEnd;
+      // Same line as Job NO (for Style NO & inline Po No)
       const line = items
         .filter((it) => Math.abs(it.y - j.y) < 2.5)
         .sort((a, b) => a.x - b.x)
         .map((it) => it.str)
         .join(' ');
+      // Full block down to the table header (catches Po No on the next line)
+      const segHd = items.find((it) => it.y < j.y - 0.5 && it.y > nextJobY && HDR[2][1].test(it.str));
+      const hdrTopY = segHd ? segHd.y + 4 : j.y - 40;
+      const metaBlock = items
+        .filter((it) => it.y <= j.y + 2.5 && it.y >= hdrTopY)
+        .sort((a, b) => (Math.abs(b.y - a.y) > 2.5 ? b.y - a.y : a.x - b.x))
+        .map((it) => it.str)
+        .join(' ');
+
       const jm = line.match(jobRe);
       const sm = line.match(/Style\s*NO\s*:\s*(.+?)(?=\s*(?:Int\s*Ref|Po\s*Qty|Po\s*No|$))/i);
-      const pm = line.match(/Po\s*No\s*:\s*(.+?)(?=\s*(?:LC\/SC|$))/i);
+      const pm = metaBlock.match(/Po\s*No\s*:\s*(.+?)(?=\s*(?:LC\/SC|Sl\b|Item\s*Group|$))/i);
+
       const fixTok = (v) => {
         const c = v.replace(/\s+/g, '').toLowerCase();
         for (const f of footerStyles) if (f.replace(/\s+/g, '').toLowerCase() === c) return f;
@@ -354,9 +375,9 @@ function parseColumnarBooking(pagesData, metadata, footerStyles, fix) {
       const job = {
         jobNo: jm[1].replace(/\s+/g, ''),
         style: fixTok((sm ? sm[1] : '').replace(/\s+/g, ' ').trim()),
-        po: fixTok((pm ? pm[1] : '').trim()),
+        po: fixTok((pm ? pm[1] : '').replace(/\.+$/, '').trim()),
       };
-      segs.push({ job, top: j.y, bot: i + 1 < jobs.length ? jobs[i + 1].y : pageEnd });
+      segs.push({ job, top: j.y, bot: nextJobY });
     });
 
     segs.forEach((seg) => {
@@ -368,25 +389,30 @@ function parseColumnarBooking(pagesData, metadata, footerStyles, fix) {
       if (hd) {
         const found = {};
         icRight = null;
-        segItems
-          .filter((it) => it.y <= hd.y + 8 && it.y >= hd.y - 6)
-          .forEach((it) =>
-            HDR.forEach(([n, re]) => {
-              if (re.test(it.str)) {
-                (found[n] = found[n] || []).push(it.x + it.w / 2);
-                if (n === 'Item Color') icRight = it.x + it.w;
-              }
-            })
-          );
+        // Dynamically scan the full multi-line header band (handles 1, 2, or 3-line wrapped headers)
+        const hdrBand = segItems.filter((it) => it.y <= hd.y + 8 && it.y >= hd.y - 18);
+        hdrBand.forEach((it) =>
+          HDR.forEach(([n, re]) => {
+            if (re.test(it.str)) {
+              (found[n] = found[n] || []).push(it.x + it.w / 2);
+              if (n === 'Item Color') icRight = it.x + it.w;
+            }
+          })
+        );
         if (need.every((n) => found[n])) {
           cols = Object.entries(found)
             .map(([n, cs]) => ({ n, c: cs.reduce((a, b) => a + b, 0) / cs.length }))
             .sort((a, b) => a.c - b.c);
           carryCols = cols;
         }
-        cutoff = hd.y - 6;
+        // Push cutoff dynamically below the lowest header/sub-header word in the band
+        const hdrOnlyYs = hdrBand
+          .filter((it) => headerNoiseRe.test(it.str) || HDR.some(([, re]) => re.test(it.str)))
+          .map((it) => it.y);
+        cutoff = (hdrOnlyYs.length ? Math.min(...hdrOnlyYs) : hd.y) - 2.5;
       }
       if (!cols) return;
+
       const bucket = (it) => {
         const c = it.x + it.w / 2;
         let n = cols[cols.length - 1].n;
@@ -401,6 +427,7 @@ function parseColumnarBooking(pagesData, metadata, footerStyles, fix) {
         }
         return n;
       };
+
       const totalYs = segItems.filter((it) => /^(Item\s*Total|Totall?)$/i.test(it.str)).map((it) => it.y);
       const data = segItems
         .filter((it) => it.y < cutoff && !totalYs.some((t) => Math.abs(it.y - t) < 2))
@@ -430,7 +457,7 @@ function parseColumnarBooking(pagesData, metadata, footerStyles, fix) {
 
       const groups = data.filter((it) => it.col === 'Item Group' && /^[A-Za-z]/.test(it.str));
 
-      // Assign every item to its row band using midpoints between consecutive anchors
+      // Assign every item to its row band using dynamic midpoints between consecutive Qnty anchors
       data.forEach((it) => {
         if (it.col === 'Item Group') return;
         let bestIdx = 0;
@@ -448,12 +475,13 @@ function parseColumnarBooking(pagesData, metadata, footerStyles, fix) {
       anchors.forEach((a) => {
         const cell = (n) =>
           a.cells
-            .filter((c) => c.col === n)
+            .filter((c) => c.col === n && !headerNoiseRe.test(c.str))
             .sort((p, q) => (Math.abs(q.y - p.y) > 1.5 ? q.y - p.y : p.x - q.x))
             .map((c) => c.str)
             .join(' ')
             .replace(/\s+/g, ' ')
             .trim();
+
         let grp = 'Elastic';
         let gd = 1e9;
         groups.forEach((g) => {
@@ -463,7 +491,12 @@ function parseColumnarBooking(pagesData, metadata, footerStyles, fix) {
             grp = g.str;
           }
         });
-        const raw = cell('Item Description');
+
+        const raw = cell('Item Description')
+          .replace(/\b(Qty\s*per|Cons\s*Uom|Cons|Unit|Item\s*Total)\b/gi, '')
+          .replace(/\s+/g, ' ')
+          .trim();
+
         records.push({
           'Job NO': seg.job.jobNo,
           'Style NO': seg.job.style,
@@ -571,7 +604,7 @@ function parseBookingText(rawText, sourceName) {
       }
 
       const poM = block.match(/Po\s*No\s*:\s*([^\n|]+?)(?=\s*(?:LC\/SC|NO\s*sensitive|Contrast\s*Color|As\s*Per\s*Garments?\s*Color|Total\s*Booking|$|\|))/i);
-      const poNo = poM ? poM[1].replace(/LC\/SC\s*:?/gi, '').trim() : '';
+      const poNo = poM ? poM[1].replace(/LC\/SC\s*:?/gi, '').replace(/\.+$/, '').trim() : '';
 
       const cleanBlock = block
         .replace(/Item\s*Total[^\n]*/gi, '')
@@ -600,7 +633,7 @@ function parseBookingText(rawText, sourceName) {
         const tokens = segment
           .split(/\||\n/)
           .map((t) => t.replace(/^\d+\s+/, '').trim())
-          .filter((t) => t && !/^(Sl|SI|SItem|Image|Brand\/Supplier Ref\.|Qty per|Unit|UOM|Rate|Amount|Remarks)$/i.test(t));
+          .filter((t) => t && !/^(Sl|SI|SItem|Image|Brand\/Supplier Ref\.|Qty per|Cons Uom|Cons|Unit|UOM|Rate|Amount|Remarks)$/i.test(t));
 
         let itemGroup = 'Elastic';
         let itemDesc = '';
