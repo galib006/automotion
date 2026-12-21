@@ -426,56 +426,60 @@ function parseColumnarBooking(pagesData, metadata, footerStyles, fix) {
           }
         });
       if (!anchors.length) return;
+      anchors.sort((a, b) => b.y - a.y);
+
       const groups = data.filter((it) => it.col === 'Item Group' && /^[A-Za-z]/.test(it.str));
+
+      // Assign every item to its row band using midpoints between consecutive anchors
       data.forEach((it) => {
-        let best = null;
-        let bd = 12;
-        anchors.forEach((a) => {
-          const d = Math.abs(a.y - it.y);
-          if (d < bd) {
-            bd = d;
-            best = a;
+        if (it.col === 'Item Group') return;
+        let bestIdx = 0;
+        for (let i = 0; i < anchors.length; i++) {
+          const topBound = i === 0 ? cutoff : (anchors[i - 1].y + anchors[i].y) / 2;
+          const botBound = i === anchors.length - 1 ? -1e9 : (anchors[i].y + anchors[i + 1].y) / 2;
+          if (it.y <= topBound && it.y > botBound) {
+            bestIdx = i;
+            break;
+          }
+        }
+        anchors[bestIdx].cells.push(it);
+      });
+
+      anchors.forEach((a) => {
+        const cell = (n) =>
+          a.cells
+            .filter((c) => c.col === n)
+            .sort((p, q) => (Math.abs(q.y - p.y) > 1.5 ? q.y - p.y : p.x - q.x))
+            .map((c) => c.str)
+            .join(' ')
+            .replace(/\s+/g, ' ')
+            .trim();
+        let grp = 'Elastic';
+        let gd = 1e9;
+        groups.forEach((g) => {
+          const d = Math.abs(g.y - a.y);
+          if (d < gd) {
+            gd = d;
+            grp = g.str;
           }
         });
-        if (best) best.cells.push(it);
-      });
-      anchors
-        .sort((a, b) => b.y - a.y)
-        .forEach((a) => {
-          const cell = (n) =>
-            a.cells
-              .filter((c) => c.col === n)
-              .sort((p, q) => (Math.abs(q.y - p.y) > 1.5 ? q.y - p.y : p.x - q.x))
-              .map((c) => c.str)
-              .join(' ')
-              .replace(/\s+/g, ' ')
-              .trim();
-          let grp = 'Elastic';
-          let gd = 1e9;
-          groups.forEach((g) => {
-            const d = Math.abs(g.y - a.y);
-            if (d < gd) {
-              gd = d;
-              grp = g.str;
-            }
-          });
-          const raw = cell('Item Description');
-          records.push({
-            'Job NO': seg.job.jobNo,
-            'Style NO': seg.job.style,
-            'PO No': seg.job.po || seg.job.style,
-            'Item Group': grp,
-            'Raw Description': raw,
-            'Item Description': formatStandardItemDescription(raw, grp),
-            'Item Color': cell('Item Color').toUpperCase(),
-            'Gmts Color': cell('Gmts Color'),
-            'Qnty': a.qty,
-            'UOM': a.uom,
-            'Rate': a.rate,
-            'Amount': a.amount,
-            'Remarks': cell('Remarks') || metadata.remarks,
-          });
+        const raw = cell('Item Description');
+        records.push({
+          'Job NO': seg.job.jobNo,
+          'Style NO': seg.job.style,
+          'PO No': seg.job.po || seg.job.style,
+          'Item Group': grp,
+          'Raw Description': raw,
+          'Item Description': formatStandardItemDescription(raw, grp),
+          'Item Color': cell('Item Color').toUpperCase(),
+          'Gmts Color': cell('Gmts Color'),
+          'Qnty': a.qty,
+          'UOM': a.uom,
+          'Rate': a.rate,
+          'Amount': a.amount,
+          'Remarks': cell('Remarks') || metadata.remarks,
         });
+      });
     });
   });
   return records;
