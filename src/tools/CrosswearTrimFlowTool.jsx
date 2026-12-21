@@ -314,7 +314,7 @@ function cleanRawTableHeaderNoise(raw) {
 }
 
 function parseColumnarBooking(pagesData, metadata, footerStyles, fix) {
-  const jobRe = /(?:NO\s*sensitive|Contrast\s*Color)\s*\(\s*Job\s*NO\s*:\s*(CIL-\s*\d{2}-\d+)\s*\)/i;
+  const jobRe = /(?:NO\s*sensitive|Contrast\s*Color|As\s*Per\s*Garments?\s*Color)\s*\(\s*Job\s*NO\s*:\s*(CIL-\s*\d{2}-\d+)\s*\)/i;
   const HDR = [
     ['Sl', /^S[lI]$/], ['Item Group', /^(Item|Group)$/], ['Item Description', /^Item\s*Description$/i],
     ['Brand', /^Brand\/Supplier/i], ['Item Color', /^Item\s*Colou?r$/i], ['Gmts Color', /^Gmts\s*Colou?r$/i],
@@ -521,13 +521,13 @@ function parseBookingText(rawText, sourceName) {
   const bookingDateMatch = text.match(/Booking\s*Date\s*:\s*(\d{2}-\d{2}-\d{4})/i);
   const deliveryDateMatch = text.match(/Delivery\s*Date\s*[:\s]*(\d{2}-\d{2}-\d{4})/i);
   const buyerMatch = text.match(/Buyer\.?\s*[:|]\s*([^\n|]+?)(?=\s*(?:Delivery\s*Date|PO\s*Qty|$|\|))/i);
-  const merchantMatch = text.match(/Dealing\s*Merchant\s*[:|]\s*([^\n|]+?)(?=\s*(?:Remarks|Contrast|NO\s*sensitive|$|\|))/i);
+  const merchantMatch = text.match(/Dealing\s*Merchant\s*[:|]\s*([^\n|]+?)(?=\s*(?:Attention|Remarks|Contrast|As\s*Per|NO\s*sensitive|$|\|))/i);
   const remarksMatch = text.match(/Remarks\s*[:|]\s*([A-Z0-9-]+(?:-[A-Z0-9]+)+)/i);
   const currencyMatch = text.match(/Currency\s*[:|]\s*([A-Z]{3})/i);
   const totalMatch = text.match(/Total\s*Booking\s*Amount\s*[:|]?\s*([\d,]+\.\d{2})/i);
   const customerMatch = text.match(/^([^\n|]*(?:Industries|Ltd\.|Limited|Apparels|Garments)[^\n|]*)/im);
 
-  const isContrastBooking = /Contrast\s*Color\s*\(\s*Job\s*NO/i.test(text);
+  const isContrastBooking = /(?:Contrast\s*Color|As\s*Per\s*Garments?\s*Color)\s*\(\s*Job\s*NO/i.test(text);
 
   const metadata = {
     bookingNo: bookingNoMatch ? bookingNoMatch[1].trim() : '',
@@ -537,13 +537,17 @@ function parseBookingText(rawText, sourceName) {
     buyer: buyerMatch ? buyerMatch[1].replace(/^[:\s]+/, '').trim() : '',
     merchant: merchantMatch ? merchantMatch[1].replace(/^[:\s]+/, '').trim() : '',
     remarks: remarksMatch ? remarksMatch[1].trim() : '',
-    bookingType: isContrastBooking ? 'Contrast Color' : 'NO sensitive',
+    bookingType: /As\s*Per\s*Garments?\s*Color/i.test(text)
+      ? 'As Per Garments Color'
+      : isContrastBooking
+      ? 'Contrast Color'
+      : 'NO sensitive',
     currency: currencyMatch ? currencyMatch[1].trim() : 'USD',
     buyerTotalAmount: totalMatch ? parseFloat(totalMatch[1].replace(/,/g, '')) : null,
   };
 
   const records = [];
-  const jobHeaderRegex = /(?:NO\s*sensitive|Contrast\s*Color)\s*\(\s*Job\s*NO\s*:\s*(CIL-\s*\d{2}-\d+)\s*\)/gi;
+  const jobHeaderRegex = /(?:NO\s*sensitive|Contrast\s*Color|As\s*Per\s*Garments?\s*Color)\s*\(\s*Job\s*NO\s*:\s*(CIL-\s*\d{2}-\d+)\s*\)/gi;
   const matches = [...text.matchAll(jobHeaderRegex)];
 
   if (matches.length > 0) {
@@ -562,7 +566,7 @@ function parseBookingText(rawText, sourceName) {
         }
       }
 
-      const poM = block.match(/Po\s*No\s*:\s*([^\n|]+?)(?=\s*(?:LC\/SC|NO\s*sensitive|Contrast\s*Color|Total\s*Booking|$|\|))/i);
+      const poM = block.match(/Po\s*No\s*:\s*([^\n|]+?)(?=\s*(?:LC\/SC|NO\s*sensitive|Contrast\s*Color|As\s*Per\s*Garments?\s*Color|Total\s*Booking|$|\|))/i);
       const poNo = poM ? poM[1].replace(/LC\/SC\s*:?/gi, '').trim() : '';
 
       const cleanBlock = block
@@ -583,7 +587,7 @@ function parseBookingText(rawText, sourceName) {
         lastMatchEnd = lm.index + lm[0].length;
 
         const segment = prefixChunk
-          .replace(/^(?:NO\s*sensitive|Contrast\s*Color)[^\n]*\n?/i, '')
+          .replace(/^(?:NO\s*sensitive|Contrast\s*Color|As\s*Per\s*Garments?\s*Color)[^\n]*\n?/i, '')
           .replace(/Po\s*No\s*:[^\n]*\n?/gi, '')
           .replace(/Sl\s*\|?\s*Item\s*Group[^\n]*\n?/gi, '')
           .replace(/Unit\s*\|?\s*Qnty[^\n]*\n?/gi, '')
@@ -735,13 +739,13 @@ function parseStructuredPDFPages(pagesData, rawText, sourceName) {
   const bookingDateMatch = text.match(/Booking\s*Date\s*:\s*(\d{2}-\d{2}-\d{4})/i);
   const deliveryDateMatch = text.match(/Delivery\s*Date[\s:|]*(\d{2}-\d{2}-\d{4})/i);
   const buyerMatch = text.match(/Buyer\.?\s*[:|]\s*([^\n|]+?)(?=\s*(?:Delivery\s*Date|PO\s*Qty|$|\|))/i);
-  const merchantMatch = text.match(/Dealing\s*Merchant\s*[:|]\s*([^\n|]+?)(?=\s*(?:Remarks|Contrast|NO\s*sensitive|$|\|))/i);
+  const merchantMatch = text.match(/Dealing\s*Merchant\s*[:|]\s*([^\n|]+?)(?=\s*(?:Attention|Remarks|Contrast|As\s*Per|NO\s*sensitive|$|\|))/i);
   const remarksMatch = text.match(/Remarks[\s:|]+([A-Z0-9]+(?:-[A-Z0-9]+)+)/i);
   const currencyMatch = text.match(/Currency\s*[:|]\s*([A-Z]{3})/i);
   const totalMatch = text.match(/Total\s*Booking\s*Amount\s*[:|]?\s*([\d,]+\.\d{2})/i);
   const customerMatch = text.match(/^([^\n|]*(?:Industries|Ltd\.|Limited|Apparels|Garments)[^\n|]*)/im);
 
-  const isContrastBooking = /Contrast\s*Color\s*\(\s*Job\s*NO/i.test(text);
+  const isContrastBooking = /(?:Contrast\s*Color|As\s*Per\s*Garments?\s*Color)\s*\(\s*Job\s*NO/i.test(text);
 
   const metadata = {
     bookingNo: bookingNoMatch ? bookingNoMatch[1].trim() : '',
@@ -751,7 +755,11 @@ function parseStructuredPDFPages(pagesData, rawText, sourceName) {
     buyer: buyerMatch ? buyerMatch[1].replace(/^[:\s]+/, '').trim() : '',
     merchant: merchantMatch ? merchantMatch[1].replace(/^[:\s]+/, '').trim() : '',
     remarks: remarksMatch ? remarksMatch[1].trim() : '',
-    bookingType: isContrastBooking ? 'Contrast Color' : 'NO sensitive',
+    bookingType: /As\s*Per\s*Garments?\s*Color/i.test(text)
+      ? 'As Per Garments Color'
+      : isContrastBooking
+      ? 'Contrast Color'
+      : 'NO sensitive',
     currency: currencyMatch ? currencyMatch[1].trim() : 'USD',
     buyerTotalAmount: totalMatch ? parseFloat(totalMatch[1].replace(/,/g, '')) : null,
   };
