@@ -88,10 +88,10 @@ const GL = [
 
 const mkRow = (o = {}) => ({
   id: 'r' + Date.now() + Math.random().toString(36).slice(2, 7),
-  po: '',
-  style: '',
   no: '',
+  style: '',
   color: '',
+  po: '',
   size: '',
   desc: '',
   qty: 0,
@@ -102,7 +102,7 @@ const mkRow = (o = {}) => ({
 });
 
 const amt = (r) =>
-  (+r.qty || 0) * (+r.price || 0) / (/dz/i.test(r.unit) ? 12 : 1);
+  ((+r.qty || 0) * (+r.price || 0)) / (/dz/i.test(r.unit) ? 12 : 1);
 
 const money = (n) =>
   '$' +
@@ -260,26 +260,28 @@ async function readXlsx(buf) {
 
 /* ---------- PARSER: LAYOUT-DRIVEN ---------- */
 const numOf = (s) =>
-  /^\$?\s*[\d,]+(\.\d+)?$/.test(s)
-    ? parseFloat(s.replace(/[$,\s]/g, ''))
+  /^[\$S]?\s*[\d,]+(\.\d+)?$/.test(s)
+    ? parseFloat(s.replace(/[\$S,\s]/g, ''))
     : null;
 
 const CODE = /^(?=.*[A-Za-z])(?=.*\d)[A-Za-z0-9\-_\/]{5,}$/;
 
 const friendly = (n) =>
-  /box/i.test(n)
-    ? ['Offset Box', 'G-offset_Box']
-    : /sticker/i.test(n)
-      ? ['Offset Barcode Sticker', 'G-offset_Sticker']
-      : /care/i.test(n)
-        ? ['Care Label', 'G-CARE_LABEL']
-        : /woven/i.test(n)
-          ? ['Woven Label', 'G-Woven_LABEL']
-          : /thread/i.test(n)
-            ? ['Sewing Thread', 'G-Sewing_Thread']
-            : /gum/i.test(n)
-              ? ['Gum Tape', 'G-GumTape']
-              : [n, 'G-' + n.replace(/[^\w-]+/g, '_')];
+  /elastic/i.test(n)
+    ? ['Elastic', 'G-Elastic']
+    : /box/i.test(n)
+      ? ['Offset Box', 'G-offset_Box']
+      : /sticker/i.test(n)
+        ? ['Offset Barcode Sticker', 'G-offset_Sticker']
+        : /care/i.test(n)
+          ? ['Care Label', 'G-CARE_LABEL']
+          : /woven/i.test(n)
+            ? ['Woven Label', 'G-Woven_LABEL']
+            : /thread/i.test(n)
+              ? ['Sewing Thread', 'G-Sewing_Thread']
+              : /gum/i.test(n)
+                ? ['Gum Tape', 'G-GumTape']
+                : [n, 'G-' + n.replace(/[^\w-]+/g, '_')];
 
 const threadDesc = (d) => {
   if (/thread/i.test(d)) return d;
@@ -300,6 +302,25 @@ const threadDesc = (d) => {
     .filter(Boolean)
     .join(' ');
 };
+
+function groupPoLines(poItems) {
+  const sorted = [...poItems].sort((a, b) => a.y - b.y || a.x - b.x);
+  const groups = [];
+  for (const item of sorted) {
+    const s = item.s.trim();
+    if (!s) continue;
+    const isStart = /^[A-Z]{2,}\/[A-Z0-9]/i.test(s) && !/^\/FS/i.test(s);
+    if (isStart || groups.length === 0) {
+      groups.push([item]);
+    } else {
+      groups[groups.length - 1].push(item);
+    }
+  }
+  return groups.map((g) => ({
+    y: g[0].y,
+    text: g.map((i) => i.s.trim()).join(''),
+  }));
+}
 
 function parseItems(items, src) {
   const lines = [];
@@ -331,6 +352,7 @@ function parseItems(items, src) {
       const t = i.s.toLowerCase();
       let k = null;
       if (/^po/.test(t)) k = 'po';
+      else if (/logo/.test(t)) k = 'ignore';
       else if (/item|picture/.test(t)) k = 'item';
       else if (/doz/.test(t)) k = 'doz';
       else if (/^qty/.test(t) && !col.some((c) => c.k === 'qty')) k = 'qty';
@@ -382,7 +404,13 @@ function parseItems(items, src) {
     const hasDoz = col.some((c) => c.k === 'doz');
     let base = 'PC';
     let unit = hasDoz ? '/DZ' : '/PC';
-    if (/roll/i.test(qc.s)) {
+    if (/yds/i.test(qc.s)) {
+      base = 'YDS';
+      unit = '/YDS';
+    } else if (/cone/i.test(qc.s)) {
+      base = 'cone';
+      unit = '/cone';
+    } else if (/roll/i.test(qc.s)) {
       base = 'Roll';
       unit = '/Roll';
     }
@@ -401,39 +429,73 @@ function parseItems(items, src) {
     const ac = col.find((c) => c.k === 'amt');
 
     const poP = [];
-    const codes = [];
     const rows = [];
     const orph = [];
+    // Track style codes per TOTAL=-delimited block so multi-style sheets don't bleed styles across blocks
+    let blockId = 0;
+    const blockCodes = new Map();
 
     for (let j = h + 1; j < lines.length; j++) {
       const M = lines[j];
+
+      // Stop if we hit a new table header on the same page
+      const isNextHeader =
+        M.it.some((i) => /^po\b/i.test(i.s)) &&
+        M.it.some((i) => /qty/i.test(i.s));
+      if (isNextHeader) break;
+
+      // Stop at GRAND TOTAL or footer metadata
       if (
         M.it.some(
           (i) =>
-            /^total/i.test(i.s) ||
+            /^grand\s*total/i.test(i.s) ||
             /^(to|date:?|delivery.*)$/i.test(i.s) ||
-            /^date/i.test(i.s) ||
             /booking no/i.test(i.s)
-        )
+        ) ||
+        /grand\s*total/i.test(M.t)
       )
         break;
 
+      // Advance block counter on intermediate subtotals (e.g. TOTAL=) instead of breaking
+      if (M.it.some((i) => /^total/i.test(i.s))) {
+        blockId++;
+        continue;
+      }
+
       const r = mkRow({ desc: '', base, unit });
       r._t = [];
+      r._block = blockId;
       let hasQ = false;
       const nums = [];
 
       M.it.forEach((i, ix) => {
         if (/^[-–]$/.test(i.s) && ix > 0 && near(M.it[ix - 1].x).k === 'po') {
-          poP.push({ y: i.y, s: '-' });
+          poP.push({ y: i.y, x: i.x, s: '-' });
           return;
         }
         const c = near(i.x);
+        if (c.k === 'ignore') return;
+
         const v = numOf(i.s);
-        if (c.k === 'po') poP.push({ y: i.y, s: i.s });
-        else if (/^[$\-–=]+$/.test(i.s)) return;
-        else if (c.k === 'item' || c.k === 'style') {
-          if (CODE.test(i.s)) codes.push({ y: i.y, s: i.s });
+        if (c.k === 'po') poP.push({ y: i.y, x: i.x, s: i.s });
+        else if (/^[\$\-–=]+$/.test(i.s)) return;
+        else if (i.s === 'S' && ['doz', 'price', 'amt', 'qty'].includes(c.k))
+          return;
+        else if (
+          i.s === 'S' &&
+          ['size', 'style', 'item', 'color'].includes(c.k)
+        ) {
+          r._t.push({ y: i.y, x: i.x, k: 'size', s: 'S' });
+        } else if (c.k === 'item' || c.k === 'style') {
+          // Split comma/space-separated style codes in merged cells
+          const parts = i.s.split(/[,;\s]+/).filter(Boolean);
+          parts.forEach((part) => {
+            const cleanCode = part.replace(/[,;]+$/g, '').trim();
+            if (CODE.test(cleanCode)) {
+              if (!blockCodes.has(blockId)) blockCodes.set(blockId, []);
+              blockCodes.get(blockId).push({ y: i.y, s: cleanCode });
+            }
+          });
         } else if (c.k === 'qty') {
           if (v != null && !hasQ) {
             r.qty = v;
@@ -466,6 +528,7 @@ function parseItems(items, src) {
       rows.push(r);
     }
 
+    // Match orphan text (such as a first size sitting slightly above its qty row)
     orph.forEach((o) => {
       let bb = null;
       let d = 1e9;
@@ -476,7 +539,8 @@ function parseItems(items, src) {
           bb = r;
         }
       });
-      if (bb && d <= 22) bb._t.push(o);
+      const maxDist = o.k === 'size' ? 40 : 25;
+      if (bb && d <= maxDist) bb._t.push(o);
     });
 
     rows.forEach((r) => {
@@ -486,6 +550,15 @@ function parseItems(items, src) {
           r[o.k] = (r[o.k] ? r[o.k] + ' ' : '') + o.s;
         });
       delete r._t;
+
+      // Move any trailing "CM" that bled from the COLOR column into SIZE
+      if (r.size && /^CM\s+/i.test(r.size)) {
+        r.size = r.size.replace(/^CM\s+/i, '').trim();
+        if (r.color && !/CM$/i.test(r.color)) {
+          r.color = `${r.color} CM`.trim();
+        }
+      }
+
       if (!r.desc) r.desc = title;
       if (/thread/i.test(title)) r.desc = threadDesc(r.desc);
     });
@@ -504,37 +577,33 @@ function parseItems(items, src) {
 
     if (!rows.length) return;
 
-    const joinP = (a) =>
-      [...a]
-        .sort((p, q) => p.y - q.y)
-        .map((o) => o.s)
-        .join('');
-    const grp = rows.map(() => []);
-    poP.forEach((o) => {
-      let bi = 0;
-      let d = 1e9;
-      rows.forEach((r, i) => {
-        const dd = Math.abs(r.y - o.y);
-        if (dd < d) {
-          d = dd;
-          bi = i;
+    const poGroups = groupPoLines(poP);
+
+    rows.forEach((r) => {
+      if (poGroups.length === 1) {
+        r.po = poGroups[0].text;
+      } else if (poGroups.length > 1) {
+        let best = poGroups[0].text;
+        for (const g of poGroups) {
+          if (g.y <= r.y + 15) best = g.text;
         }
-      });
-      grp[bi].push(o);
-    });
+        r.po = best;
+      } else {
+        r.po = '';
+      }
 
-    const strs = grp.map(joinP);
-    const poAll = joinP(poP);
-    const perRow =
-      rows.length > 1 &&
-      grp.every((g) => g.length) &&
-      !strs.some((s) => /[-/]$/.test(s));
-    const cs = [...codes].sort((p, q) => p.y - q.y);
-    const sPer = rows.length > 1 && cs.length === rows.length;
+      // Deduplicate & drop truncated prefix fragments (e.g. "BKK1UT" when "BKK1UTR16TR" exists)
+      const rawBlock = blockCodes.get(r._block) || [];
+      const uniq = [...new Set(rawBlock.map((c) => c.s))];
+      const cleaned = uniq.filter(
+        (code) =>
+          !uniq.some(
+            (other) => other !== code && other.length > code.length && other.startsWith(code)
+          )
+      );
 
-    rows.forEach((r, i) => {
-      r.po = perRow ? strs[i] : poAll;
-      r.style = sPer ? cs[i].s : cs[0] ? cs[0].s : '';
+      r.style = cleaned.join(', ');
+      delete r._block;
       delete r.y;
     });
 
@@ -1047,7 +1116,7 @@ export default function KvalitoBookingStudioTool() {
             </div>
 
             <div className="rounded-xl bg-indigo-50/80 border border-indigo-100 p-3 text-xs text-indigo-900 leading-relaxed">
-              Optional. These fill the same columns on every row of every file. PO no. and Style are set separately inside each booking.
+              Optional. These fill the same columns on every row of every file. Sample no., Style, Color, and PO no. are set inside each booking.
             </div>
           </aside>
 
@@ -1069,7 +1138,7 @@ export default function KvalitoBookingStudioTool() {
                   Drop the buyer file here
                 </h2>
                 <p className="text-sm text-slate-500 max-w-md mx-auto mb-6">
-                  PDF or Excel booking sheets. Every booking table found becomes its own editable Excel file, with its own PO no. and style.
+                  PDF or Excel booking sheets. Every booking table found becomes its own editable Excel file.
                 </p>
                 <button
                   type="button"
@@ -1165,8 +1234,8 @@ export default function KvalitoBookingStudioTool() {
                       </div>
                     </div>
 
-                    {/* BULK META CONTROLS */}
-                    <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-5 gap-3 px-5 py-3.5 bg-white border-b border-slate-100">
+                    {/* BULK META CONTROLS — Sequence: File name, Sample no., Style, Color, PO no., Price */}
+                    <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-6 gap-3 px-5 py-3.5 bg-white border-b border-slate-100">
                       <label className="block">
                         <span className="block text-[11px] font-medium text-slate-500 mb-1">
                           File name
@@ -1182,10 +1251,11 @@ export default function KvalitoBookingStudioTool() {
                       </label>
 
                       {[
-                        ['po', 'Set PO no. for all rows', 'type, then press Enter'],
-                        ['style', 'Set Style for all rows', 'type, then press Enter'],
-                        ['no', 'Set Sample no. for all rows', 'type, then press Enter'],
-                        ['price', 'Set Price for all rows', 'e.g. 0.080'],
+                        ['no', 'Set Sample no. for all', 'type, Enter'],
+                        ['style', 'Set Style for all', 'type, Enter'],
+                        ['color', 'Set Color for all', 'type, Enter'],
+                        ['po', 'Set PO no. for all', 'type, Enter'],
+                        ['price', 'Set Price for all', 'e.g. 0.080'],
                       ].map(([field, label, placeholder]) => {
                         const dKey = `${b.id}:${field}`;
                         return (
@@ -1219,15 +1289,15 @@ export default function KvalitoBookingStudioTool() {
                       })}
                     </div>
 
-                    {/* EDITABLE LINE ITEMS TABLE */}
+                    {/* EDITABLE LINE ITEMS TABLE — Sequence: Sample no., Style, Color, PO no. */}
                     <div className="overflow-x-auto">
                       <table className="w-full min-w-[1140px] border-collapse text-left">
                         <thead>
                           <tr className="bg-slate-50/90 border-b border-slate-200/80 text-[11px] font-semibold uppercase tracking-wider text-slate-500">
-                            <th className="py-2.5 px-3">PO no.</th>
-                            <th className="py-2.5 px-3">Style</th>
                             <th className="py-2.5 px-3">Sample no.</th>
+                            <th className="py-2.5 px-3">Style</th>
                             <th className="py-2.5 px-3">Color</th>
+                            <th className="py-2.5 px-3">PO no.</th>
                             <th className="py-2.5 px-3">Size</th>
                             <th className="py-2.5 px-3">Description</th>
                             <th className="py-2.5 px-3 text-right">Qty</th>
@@ -1247,36 +1317,6 @@ export default function KvalitoBookingStudioTool() {
                               <td className="p-1.5">
                                 <input
                                   type="text"
-                                  value={r.po}
-                                  onChange={(e) =>
-                                    updateRowField(
-                                      b.id,
-                                      r.id,
-                                      'po',
-                                      e.target.value
-                                    )
-                                  }
-                                  className="w-36 rounded-lg bg-transparent hover:bg-slate-50 border border-transparent hover:border-slate-200 focus:bg-white focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/20 px-2 py-1.5 font-mono text-slate-900 outline-none"
-                                />
-                              </td>
-                              <td className="p-1.5">
-                                <input
-                                  type="text"
-                                  value={r.style}
-                                  onChange={(e) =>
-                                    updateRowField(
-                                      b.id,
-                                      r.id,
-                                      'style',
-                                      e.target.value
-                                    )
-                                  }
-                                  className="w-28 rounded-lg bg-transparent hover:bg-slate-50 border border-transparent hover:border-slate-200 focus:bg-white focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/20 px-2 py-1.5 font-mono text-slate-900 outline-none"
-                                />
-                              </td>
-                              <td className="p-1.5">
-                                <input
-                                  type="text"
                                   value={r.no}
                                   onChange={(e) =>
                                     updateRowField(
@@ -1292,6 +1332,21 @@ export default function KvalitoBookingStudioTool() {
                               <td className="p-1.5">
                                 <input
                                   type="text"
+                                  value={r.style}
+                                  onChange={(e) =>
+                                    updateRowField(
+                                      b.id,
+                                      r.id,
+                                      'style',
+                                      e.target.value
+                                    )
+                                  }
+                                  className="w-36 rounded-lg bg-transparent hover:bg-slate-50 border border-transparent hover:border-slate-200 focus:bg-white focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/20 px-2 py-1.5 font-mono text-slate-900 outline-none"
+                                />
+                              </td>
+                              <td className="p-1.5">
+                                <input
+                                  type="text"
                                   value={r.color}
                                   onChange={(e) =>
                                     updateRowField(
@@ -1302,6 +1357,21 @@ export default function KvalitoBookingStudioTool() {
                                     )
                                   }
                                   className="w-24 rounded-lg bg-transparent hover:bg-slate-50 border border-transparent hover:border-slate-200 focus:bg-white focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/20 px-2 py-1.5 text-slate-900 outline-none"
+                                />
+                              </td>
+                              <td className="p-1.5">
+                                <input
+                                  type="text"
+                                  value={r.po}
+                                  onChange={(e) =>
+                                    updateRowField(
+                                      b.id,
+                                      r.id,
+                                      'po',
+                                      e.target.value
+                                    )
+                                  }
+                                  className="w-36 rounded-lg bg-transparent hover:bg-slate-50 border border-transparent hover:border-slate-200 focus:bg-white focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/20 px-2 py-1.5 font-mono text-slate-900 outline-none"
                                 />
                               </td>
                               <td className="p-1.5">
@@ -1423,7 +1493,7 @@ export default function KvalitoBookingStudioTool() {
                     {isPreviewOpen && (
                       <div className="px-5 py-4 bg-slate-50 border-t border-slate-200/80 space-y-2">
                         <div className="text-xs font-medium text-slate-500">
-                          Sheet1 · Row 2 blank &amp; red · Sheet2 header-only ({HEAD2.length} columns)
+                          Sheet1 · Row 2 blank & red · Sheet2 header-only ({HEAD2.length} columns)
                         </div>
                         <div className="overflow-x-auto rounded-xl border border-slate-200 bg-white">
                           <table className="border-collapse text-[11px] font-mono whitespace-nowrap">
